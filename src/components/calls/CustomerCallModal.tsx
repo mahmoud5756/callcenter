@@ -367,11 +367,11 @@ export const CustomerCallModal: React.FC = () => {
                 {order.altPhone && <CopyButton phone={order.altPhone} label="نسخ الرقم 2" />}
                 <a href={buildDialUri(settings.callProtocol || 'tel', order.customerPhone, settings.sipServerUrl)}
                   className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold">
-                  فتح في MicroSIP
+                  فتح في تطبيق الاتصال
                 </a>
               </div>
               {isCalling && (
-                <div className="text-[11px] text-red-100">لو MicroSIP مفتحش: الرقم اتنسخ تلقائياً، الصقه (Ctrl+V) في MicroSIP.</div>
+                <div className="text-[11px] text-red-100">لو الاتصال مبدأش: الرقم اتنسخ تلقائياً، الصقه (Ctrl+V) في Bobwich Phone.</div>
               )}
 
               {/* Live Call Duration Stopwatch with Soundwave Pulse */}
