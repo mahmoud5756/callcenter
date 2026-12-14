@@ -24,7 +24,9 @@ const localDateIso = (value: Date | string) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
-const OPEN_DB_STATUSES = ['not_contacted', 'call_back_requested', 'in_progress'];
+// Keep this list aligned with the live order_status enum; in_progress exists
+// only in the UI and is represented by the order lock columns in Supabase.
+const OPEN_DB_STATUSES = ['not_contacted', 'call_back_requested'];
 const PREVIOUS_ATTEMPT_STATUSES = ['no_answer', 'not_available'];
 const PAGE_SIZE = 1000;
 

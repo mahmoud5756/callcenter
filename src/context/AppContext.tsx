@@ -1101,16 +1101,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
     setCallClicks((prev) => [newClick, ...prev]);
 
-    // Update Supabase DB
+    // Persist only the lock. The UI's in_progress state is intentionally
+    // client-side: the Supabase order_status enum has no in_progress value.
     try {
-      await supabase
+      const { error } = await supabase
         .from('orders')
         .update({
           locked_by: currentUser?.id || null,
           locked_at: nowIso,
-          status: mapOrderStatusToDb(order.status === 'pending' ? 'in_progress' : order.status),
         })
         .eq('id', orderId);
+      if (error) console.warn('Could not update order lock in DB:', error.message);
     } catch (e) {
       console.warn('Could not update order lock in DB:', e);
     }

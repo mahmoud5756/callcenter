@@ -74,9 +74,18 @@ export const createIsolatedClient = (): SupabaseClient =>
 // Enum Mappings between UI and Supabase DB
 // ==========================================
 
+export type DatabaseOrderStatus =
+  | 'not_contacted'
+  | 'contacted_ok'
+  | 'has_problem'
+  | 'no_answer'
+  | 'not_available'
+  | 'call_back_requested'
+  | 'void';
+
 // order_status enum values in the live Supabase DB:
 // not_contacted, contacted_ok, has_problem, no_answer, not_available, call_back_requested, void
-export const mapOrderStatusToDb = (status: OrderStatus): string => {
+export const mapOrderStatusToDb = (status: OrderStatus): DatabaseOrderStatus => {
   switch (status) {
     case 'pending':
     case 'in_progress':
