@@ -355,11 +355,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       // 5. Fetch Customer Calls
-      const { data: callsData } = await supabase
-        .from('customer_calls')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(200);
+      const { data: callsData } = await fetchAllRows(() =>
+        supabase
+          .from('customer_calls')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+      );
       if (callsData) {
         setCustomerCalls(callsData.map((row) => transformCallFromDb(row, pMap, oMap)));
       }

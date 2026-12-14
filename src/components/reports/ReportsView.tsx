@@ -14,10 +14,11 @@ import {
 import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllProblemsCsv, exportDualSourceCsv, exportCustomerProblemsCsv } from './ProblemReports';
 import { ZeroState } from '../common/ZeroState';
 import { formatProblemType } from '../../services/problemLabels';
+import { DailyReport } from './DailyReport';
 
 export const ReportsView: React.FC = () => {
   const { allOrders, voidOrders, problems, customerCalls, users, exportCsvReport } = useApp();
-  const [activeReportTab, setActiveReportTab] = useState<'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('calls');
+  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
 
   const validOrders = allOrders.filter((o) => !o.isVoid);
 
@@ -114,31 +115,34 @@ export const ReportsView: React.FC = () => {
             </p>
           </div>
 
-          <button
-            onClick={() =>
-              activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems)
-              : activeReportTab === 'all_problems' ? exportAllProblemsCsv(problems)
-              : activeReportTab === 'dual' ? exportDualSourceCsv(problems)
-              : exportCsvReport(
-                activeReportTab === 'calls'
-                  ? 'calls'
-                  : activeReportTab === 'problems'
-                  ? 'problems'
-                  : activeReportTab === 'voids'
-                  ? 'voids'
-                  : 'orders'
-              )
-            }
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95 cursor-pointer self-start md:self-auto"
-          >
-            <DownloadIcon size={16} />
-            <span>تصدير التقرير الحالي Excel / CSV</span>
-          </button>
+          {activeReportTab !== 'daily' && (
+            <button
+              onClick={() =>
+                activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems)
+                : activeReportTab === 'all_problems' ? exportAllProblemsCsv(problems)
+                : activeReportTab === 'dual' ? exportDualSourceCsv(problems)
+                : exportCsvReport(
+                  activeReportTab === 'calls'
+                    ? 'calls'
+                    : activeReportTab === 'problems'
+                    ? 'problems'
+                    : activeReportTab === 'voids'
+                    ? 'voids'
+                    : 'orders'
+                )
+              }
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95 cursor-pointer self-start md:self-auto"
+            >
+              <DownloadIcon size={16} />
+              <span>تصدير التقرير الحالي Excel / CSV</span>
+            </button>
+          )}
         </div>
 
         {/* Report Tabs */}
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-slate-100">
           {[
+            { id: 'daily', label: 'التقرير اليومي للموظفين' },
             { id: 'calls', label: 'تقرير المكالمات والتواصل' },
             { id: 'problems', label: 'أنواع المشاكل الأكثر تكراراً' },
             { id: 'agents', label: 'إنتاجية وجودة موظفي الكول سنتر' },
@@ -162,6 +166,12 @@ export const ReportsView: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {activeReportTab === 'daily' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+          <DailyReport />
+        </div>
+      )}
 
       {/* Tab 1: Calls Report */}
       {activeReportTab === 'calls' && (
