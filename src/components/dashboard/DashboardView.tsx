@@ -13,6 +13,7 @@ import {
   FlameIcon,
 } from '../icons/SvgIcons';
 import { ZeroState } from '../common/ZeroState';
+import { countUniqueCustomersByPhones } from '../../services/customerHistory';
 
 export const DashboardView: React.FC = () => {
   const { allOrders, voidOrders, problems, customerCalls, users, branchAnomalies } = useApp();
@@ -41,6 +42,10 @@ export const DashboardView: React.FC = () => {
   }, [validOrders, dateFilter, branchFilter, userFilter]);
 
   const totalOrdersCount = filteredOrders.length;
+  const uniqueCustomersCount = countUniqueCustomersByPhones(filteredOrders.map((order) => ({
+    customerPhone: order.customerPhone,
+    altPhone: order.altPhone,
+  })));
   const contactedOrders = filteredOrders.filter(
     (o) => o.status !== 'pending' && o.status !== 'in_progress'
   );
@@ -172,14 +177,14 @@ export const DashboardView: React.FC = () => {
         {/* Total Customers */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 text-xs font-medium mb-1">
-            <span>إجمالي العملاء المستهدفين</span>
+            <span>إجمالي الأوردرات المستهدفة</span>
             <UsersIcon size={16} />
           </div>
           <div className="text-2xl sm:text-3xl font-mono tabular-nums font-bold text-slate-900">
             {totalOrdersCount}
           </div>
           <div className="text-2xs text-slate-400 mt-2 font-mono tabular-nums">
-            تم التواصل مع: <strong className="text-slate-700">{contactedOrders.length}</strong> (
+            عملاء فريدون: <strong className="text-slate-700">{uniqueCustomersCount}</strong> · تمت محاولة/تسجيل نتيجة لـ <strong className="text-slate-700">{contactedOrders.length}</strong> أوردر (
             {totalOrdersCount > 0
               ? Math.round((contactedOrders.length / totalOrdersCount) * 100)
               : 0}

@@ -15,7 +15,8 @@ interface Props {
 
 /** The single compensation selector used by EVERY screen (call, inbound complaint, ticket update). */
 export const CompensationPicker: React.FC<Props> = ({ value, onChange, allowNone = true, title }) => {
-  const options = useCompensationOptions().filter((o) => o.active);
+  // A verbal apology is a service action, not a financial/material compensation.
+  const options = useCompensationOptions().filter((o) => o.active && o.type !== 'verbal_apology');
 
   const btn = (selected: boolean) =>
     `px-2.5 py-1.5 rounded-full border text-2xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 ${

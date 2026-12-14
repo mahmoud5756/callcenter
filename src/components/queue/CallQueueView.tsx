@@ -25,8 +25,7 @@ import { findReplacementOrder } from '../../services/archiveRules';
 
 interface CallQueueViewProps {
   // 'today' = the live active queue (today's orders only, per spec).
-  // 'previous' = backlog of still-pending orders from earlier days that
-  // fell outside the daily queue and need a dedicated page to work through.
+  // 'previous' = older orders still awaiting their first/next call.
   scope?: 'today' | 'previous';
 }
 
@@ -55,11 +54,8 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   const [sortMode, setSortMode] = useState<'algorithm' | 'time' | 'amount'>('algorithm');
   const [viewLayout, setViewLayout] = useState<'cards' | 'table'>('cards');
 
-  // Active Call Queue scope (spec): today's orders only that still need a
-  // call - "لم يتم التواصل" or "طلب معاودة الاتصال". Older orders that are
-  // still pending don't just disappear though - they show up in the
-  // "previous" scope of this same view (a separate page/tab) so they stay
-  // actionable instead of being stranded in the read-only archive log.
+  // No-answer/unavailable are final outcomes for today's attempt. They leave
+  // today's queue, then re-enter the older follow-up queue on a later day.
   const todayIso = useMemo(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -68,8 +64,9 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     () =>
       orders.filter(
         (order) =>
-          order.status !== 'no_answer' &&
-          (scope === 'today' ? order.orderDate === todayIso : order.orderDate < todayIso)
+          (scope === 'today'
+            ? order.orderDate === todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
+            : order.orderDate < todayIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status))
       ),
     [orders, todayIso, scope]
   );
@@ -97,9 +94,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
         statusFilter === 'all'
           ? true
           : statusFilter === 'pending_all'
-          ? order.status === 'pending' ||
-            order.status === 'callback_requested' ||
-            order.status === 'unavailable'
+          ? order.status === 'pending' || order.status === 'callback_requested' || (scope === 'previous' && (order.status === 'no_answer' || order.status === 'unavailable'))
           : order.status === statusFilter;
 
       const matchBranch = branchFilter === 'all' ? true : order.branchName === branchFilter;
@@ -137,14 +132,14 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   if (scopedActionableOrders.length === 0) {
     return scope === 'today' ? (
       <ZeroState
-        title="لا توجد طلبات اليوم تحتاج اتصال حالياً"
-        description="طابور المكالمات النشط يعرض فقط طلبات اليوم الحالي. لو لسه محدش رفع تقرير POS بتاع النهاردة، ارفعه الأول، أو راجع صفحة الطلبات السابقة المعلقة لمتابعة الطلبات القديمة."
+        title="طابور المكالمات الأساسي فارغ حالياً"
+        description="يعرض هذا الطابور طلبات اليوم التي لم تتم محاولة الاتصال بها أو طلبت معاودة الاتصال. حالات «لم يرد» و«غير متاح» موجودة في صفحة إعادة الاتصال. لو تقرير POS اليوم لم يُرفع، ارفعه أولاً."
         actionText="رفع تقرير طلبات POS اليوم"
       />
     ) : (
       <ZeroState
         title="لا توجد طلبات سابقة معلقة حالياً"
-        description="كل الطلبات من الأيام اللي فاتت اتقفلت بالكامل (تمام أو مشكلة). أي طلب قديم يفضل بانتظار الاتصال أو معاودة الاتصال هيظهر هنا تلقائياً."
+        description="لا توجد طلبات قديمة بانتظار محاولة اتصال أو إعادة محاولة حالياً. الأوردرات التي لم يرد أصحابها أو كانت هواتفهم غير متاحة تعود لهذا القسم في اليوم التالي، وتبقى نتائج محاولة اليوم ظاهرة في سجل الطلبات."
         hideAction
       />
     );
@@ -260,8 +255,11 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               <option value="pending">بانتظار الاتصال</option>
               <option value="contacted_tamam">تم التواصل - تمام</option>
               <option value="contacted_problem">عنده مشكلة</option>
-              <option value="unavailable">غير متاح</option>
               <option value="callback_requested">معاودة الاتصال</option>
+              {scope === 'previous' && <>
+                <option value="no_answer">لم يرد سابقاً — إعادة محاولة</option>
+                <option value="unavailable">غير متاح سابقاً — إعادة محاولة</option>
+              </>}
             </select>
 
             <select
@@ -326,7 +324,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-bold text-slate-900">
-              {scope === 'today' ? 'طابور متابعة العملاء' : 'الطلبات السابقة المعلقة'} ({filteredOrders.length})
+              {scope === 'today' ? 'طابور المكالمات الأساسي' : 'الطلبات السابقة المعلقة'} ({filteredOrders.length})
             </h2>
             <span className="text-xs text-slate-500">
               {currentUser?.role === 'customer_service'

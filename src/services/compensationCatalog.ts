@@ -109,7 +109,7 @@ export const resolveCompensation = (
 ): { type: CompensationType; details: string } | null => {
   if (!choice.optionId) return null;
   const opt = catalog.find((o) => o.id === choice.optionId);
-  if (!opt) return null;
+  if (!opt || opt.type === 'verbal_apology') return null;
   const note = choice.note.trim();
   return { type: opt.type, details: note ? `${opt.label} — ${note}` : opt.label };
 };

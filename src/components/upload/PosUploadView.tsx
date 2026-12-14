@@ -123,16 +123,14 @@ export const PosUploadView: React.FC = () => {
       if (result.error || result.importedCount === 0) {
         setStatusMessage({
           type: 'error',
-          text: `فشل حفظ الأوردرات في قاعدة البيانات: ${
-            result.error || 'لم يتم استيراد أي أوردر.'
-          }`,
+          text: result.error || `لم يتم استيراد أي أوردر جديد. تمت قراءة ${result.readCount}، والمكرر ${result.duplicateCount}، وVOID ${result.voidCount}.`,
         });
         return;
       }
 
       setStatusMessage({
         type: 'success',
-        text: `تم استيراد ${result.importedCount} أوردر بنجاح في قاعدة بيانات Supabase! تم تطبيق خوارزميات الأولويات واستبعاد ${result.duplicateCount} مكرر.`,
+        text: `ملخص الاستيراد: تمت قراءة ${result.readCount} أوردر؛ استيراد ${result.importedCount} إجمالاً (${result.validCount} سليم + ${result.voidCount} VOID)؛ استبعاد ${result.duplicateCount} مكرر. تكرار الهاتف لا يحذف أوردرات مستقلة.`,
       });
 
       // Keep the "returning customers" report on screen after saving instead of

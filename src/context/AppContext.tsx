@@ -95,6 +95,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   restaurantName: 'Customer Service Management',
 };
 
+const isCompensationEntitlement = (type?: CompensationType) => Boolean(type && type !== 'verbal_apology');
+
 interface AppContextType {
   currentUser: User | null;
   authReady: boolean;
@@ -210,7 +212,7 @@ interface AppContextType {
   commitImportedOrders: (
     drafts: ParsedOrderDraft[],
     fileName: string
-  ) => Promise<{ importedCount: number; duplicateCount: number; error?: string }>;
+  ) => Promise<{ importedCount: number; duplicateCount: number; validCount: number; voidCount: number; readCount: number; error?: string }>;
   deleteOrder: (orderId: string) => Promise<void>;
   clearAllData: () => Promise<void>;
   refreshData: () => Promise<void>;
@@ -1025,12 +1027,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return list.sort((a, b) => {
       const isPendingA =
         a.status === 'pending' ||
-        a.status === 'callback_requested' ||
-        a.status === 'unavailable';
+        a.status === 'callback_requested';
       const isPendingB =
         b.status === 'pending' ||
-        b.status === 'callback_requested' ||
-        b.status === 'unavailable';
+        b.status === 'callback_requested';
       if (isPendingA && !isPendingB) return -1;
       if (!isPendingA && isPendingB) return 1;
       return (b.priorityScore || 0) - (a.priorityScore || 0);
@@ -1204,11 +1204,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? 'escalated_to_management'
           : undefined,
       callDurationSeconds: data.callDurationSeconds || 0,
-      hasCompensation: Boolean(data.compensationType),
+      hasCompensation: isCompensationEntitlement(data.compensationType),
       compensationType: data.compensationType,
       compensationDetails: data.compensationDetails,
-      compensationStatus:
-        data.compensationStatus || (data.compensationType ? 'pending_compensation' : undefined),
+      compensationStatus: isCompensationEntitlement(data.compensationType)
+        ? data.compensationStatus || 'pending_compensation'
+        : undefined,
       createdAt: nowIso,
     };
 
@@ -1254,7 +1255,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // Compensation is attached to the first problem only, so a two-sided problem is not double-counted
       const isFirst = item === problemItems[0];
       const isResolvedOnCall = data.problemResolutionMode === 'resolved_on_call';
-      const hasComp = Boolean((isFirst ? data : ({} as typeof data)).compensationType);
+      const hasComp = isCompensationEntitlement((isFirst ? data : ({} as typeof data)).compensationType);
       const compStatus: CompensationStatus | undefined =
         (isFirst ? data : ({} as typeof data)).compensationStatus || (hasComp ? 'pending_compensation' : undefined);
 
@@ -1325,8 +1326,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           resolved_by: isResolvedOnCall ? currentUser?.id || null : null,
           resolved_at: isResolvedOnCall && !hasComp ? nowIso : null,
           has_compensation: hasComp,
-          compensation_type: mapCompensationTypeToDb((isFirst ? data : ({} as typeof data)).compensationType),
-          compensation_details: (isFirst ? data : ({} as typeof data)).compensationDetails || null,
+          compensation_type: hasComp ? mapCompensationTypeToDb((isFirst ? data : ({} as typeof data)).compensationType) : null,
+          compensation_details: hasComp ? (isFirst ? data : ({} as typeof data)).compensationDetails || null : null,
           compensation_status: mapCompensationStatusToDb(compStatus),
         };
         let { data: insRow, error: insErr } = await supabase.from('problems').insert({
@@ -1699,15 +1700,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const commitImportedOrders = async (
     drafts: ParsedOrderDraft[],
     fileName: string
-  ): Promise<{ importedCount: number; duplicateCount: number; error?: string }> => {
+  ): Promise<{ importedCount: number; duplicateCount: number; validCount: number; voidCount: number; readCount: number; error?: string }> => {
     // Order numbers restart every working day and per branch, so a duplicate is
     // the same branch + working date + number - not just the same number.
-    const existingOrderKeys = new Set(allOrders.map((o) => orderIdentityKey(o)));
+    const existingRows = await fetchAllRows(() => supabase
+      .from('orders')
+      .select('order_number,branch_name,order_date,id')
+      .order('id', { ascending: true }));
+    if (existingRows.error) {
+      return { importedCount: 0, duplicateCount: 0, validCount: 0, voidCount: 0, readCount: drafts.length, error: `تعذر فحص كل الأوردرات السابقة قبل الاستيراد: ${existingRows.error.message}` };
+    }
+    const existingOrderKeys = new Set(existingRows.data.map((row: any) => orderIdentityKey({
+      branchName: row.branch_name || 'الرئيسي',
+      orderDate: row.order_date || '',
+      orderNumber: row.order_number || '',
+    })));
     let duplicateCount = 0;
 
     // Normalise exactly like the DB insert below (default branch / date) so the
     // duplicate check matches the unique index, and also dedupe inside the batch.
-    const todayIso = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const keyOf = (d: { branchName?: string; orderDate?: string; orderNumber: string }) =>
       orderIdentityKey({
         branchName: d.branchName || 'الرئيسي',
@@ -1726,7 +1739,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
 
     if (validDrafts.length === 0) {
-      return { importedCount: 0, duplicateCount };
+      return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length };
     }
 
     const nowIso = new Date().toISOString();
@@ -1766,7 +1779,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         customer_phone: draft.customerPhone || '',
         alt_phone: draft.altPhone || null,
         branch_name: draft.branchName || 'الرئيسي',
-        order_date: draft.orderDate || nowIso.split('T')[0],
+        order_date: draft.orderDate || todayIso,
         order_time: draft.orderTime || '00:00',
         total_amount: draft.totalAmount || 0,
         subtotal: draft.subTotalAmount || null,
@@ -1854,7 +1867,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // Don't report success (or log a success audit entry) if nothing was actually saved.
     if (insertError) {
-      return { importedCount: 0, duplicateCount, error: insertError };
+      return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length, error: insertError };
     }
 
     addAuditLog(
@@ -1863,7 +1876,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       `تم رفع ومعالجة الملف (${fileName}) بنجاح: تم استيراد ${validDrafts.length} أوردر وتجاهل ${duplicateCount} مكرر`
     );
 
-    return { importedCount: validDrafts.length, duplicateCount };
+    return {
+      importedCount: validDrafts.length,
+      duplicateCount,
+      validCount: validDrafts.filter((draft) => !draft.isVoid).length,
+      voidCount: validDrafts.filter((draft) => draft.isVoid).length,
+      readCount: drafts.length,
+    };
   };
 
   const logInboundComplaint = async (
@@ -1889,7 +1908,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const nowIso = new Date().toISOString();
     const isResolved = data.mode === 'resolved_on_call';
-    const hasComp = Boolean(data.compensationType);
+    const hasComp = isCompensationEntitlement(data.compensationType);
     const details = `[شكوى واردة] ${data.details.trim()}`;
     const resolutionText = isResolved
       ? data.resolutionDetails?.trim() ||

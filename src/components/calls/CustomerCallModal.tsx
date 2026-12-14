@@ -215,10 +215,7 @@ export const CustomerCallModal: React.FC = () => {
           setValidationError('يرجى كتابة كيف تم حل المشكلة (إجباري)');
           return;
         }
-        if (!compChoice.optionId) {
-          setValidationError('يرجى اختيار التعويض والإرضاء المقدم للعميل (إجباري)');
-          return;
-        }
+        // A resolved case does not require a material compensation; apology/explanation is recorded in resolution details.
       }
     }
 
@@ -246,7 +243,7 @@ export const CustomerCallModal: React.FC = () => {
       customerRating: callResult === 'tamam' ? customerRating : Math.min(2, customerRating),
       compensationType: comp ? comp.type : undefined,
       compensationDetails: comp ? comp.details : undefined,
-      compensationStatus: problemResolutionMode === 'resolved_on_call' ? 'pending_compensation' : undefined,
+      compensationStatus: comp ? 'pending_compensation' : undefined,
     });
     } finally {
       savingRef.current = false;
@@ -735,7 +732,7 @@ export const CustomerCallModal: React.FC = () => {
                           )}
                         </div>
                         <p className="text-2xs text-slate-600 leading-relaxed">
-                          الاعتذار وقبله العميل، وعد بإرسال الصنف، أو تعويض فوري. تُسجل المشكلة بحالة <strong className="text-emerald-800">"محلولة فورياً أثناء المكالمة"</strong> ولا تذهب لطابور المشاكل المعلقة.
+                          الاعتذار الشفهي وحده يُسجل ضمن طريقة الحل، ولا يُسجل كتعويض مستحق. أضف تعويضاً فعلياً فقط إذا تم الوعد به. تُسجل المشكلة بحالة <strong className="text-emerald-800">"محلولة فورياً أثناء المكالمة"</strong> ولا تذهب لطابور المشاكل المعلقة.
                         </p>
                       </button>
 
@@ -809,8 +806,8 @@ export const CustomerCallModal: React.FC = () => {
                       <CompensationPicker
                         value={compChoice}
                         onChange={setCompChoice}
-                        allowNone={false}
-                        title="تعويض وإرضاء العميل (إجباري)"
+                        allowNone={true}
+                        title="تعويض مادي/فعلي (اختياري — الاعتذار الشفهي لا يُسجل كتعويض)"
                       />
                     )}
                   </div>

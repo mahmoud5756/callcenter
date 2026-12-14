@@ -153,7 +153,10 @@ export const AuthScreen: React.FC = () => {
               className="w-full py-3.5 bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-700 hover:to-rose-800 text-white font-black text-sm rounded-xl shadow-lg transition-all active:scale-98 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {isLoading ? (
-                <span>{mode === 'login' ? 'جاري التحقق من الصلاحيات وتأكيد الدخول...' : 'جاري الإرسال...'}</span>
+                <>
+                  <span className="loading-orbit loading-orbit-sm" aria-hidden="true" />
+                  <span>{mode === 'login' ? 'جاري التحقق من الصلاحيات وتأكيد الدخول...' : 'جاري الإرسال...'}</span>
+                </>
               ) : mode === 'forgot' ? (
                 <span>إرسال رابط إعادة تعيين كلمة المرور</span>
               ) : (

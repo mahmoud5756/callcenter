@@ -43,20 +43,20 @@ export const Sidebar: React.FC = () => {
 
   const isPendingStatus = (o: { status: string }) =>
     o.status === 'pending' ||
-    o.status === 'callback_requested' ||
-    o.status === 'unavailable';
+    o.status === 'callback_requested';
 
-  const todayIso = new Date().toISOString().split('T')[0];
+  const localNow = new Date();
+  const todayIso = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
 
   const pendingCallsCount = orders.filter(
-    (o) => isPendingStatus(o) && o.orderDate === todayIso
+    (o) => (o.status === 'pending' || o.status === 'callback_requested') && o.orderDate === todayIso
   ).length;
 
   // Orders that are still pending contact but fell outside today's date -
   // these used to be invisible once the day rolled over; now they have
   // their own page (see 'previous_pending') so they don't get stranded.
   const previousPendingCount = orders.filter(
-    (o) => isPendingStatus(o) && o.orderDate < todayIso
+    (o) => (isPendingStatus(o) || o.status === 'no_answer' || o.status === 'unavailable') && o.orderDate < todayIso
   ).length;
 
   const openProblemsCount = problems.filter(
@@ -78,7 +78,7 @@ export const Sidebar: React.FC = () => {
     },
     {
       id: 'previous_pending',
-      label: 'الطلبات السابقة المعلقة',
+      label: 'متابعة الطلبات السابقة',
       icon: ClockIcon,
       badge: previousPendingCount > 0 ? previousPendingCount : undefined,
       badgeAlert: previousPendingCount > 0,

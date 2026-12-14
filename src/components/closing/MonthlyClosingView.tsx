@@ -25,6 +25,7 @@ import {
 } from '../../services/monthlyClosing';
 import { formatMonthLabel } from '../../services/archiveRules';
 import { printMonthlyPerformanceReport } from '../../services/reportPdf';
+import { LoadingState } from '../common/LoadingState';
 
 const num = (n: number) => n.toLocaleString('en-US');
 
@@ -495,7 +496,7 @@ export const MonthlyClosingView: React.FC = () => {
       {tab === 'archive' && (
         <div className="space-y-5">
           {loadingList ? (
-            <div className="p-10 text-center text-xs font-bold text-slate-400">جاري تحميل الأرشيف…</div>
+            <div className="flex justify-center p-8"><LoadingState label="جاري تحميل الأرشيف…" detail="لحظات ونجهز التقفيلات المحفوظة" /></div>
           ) : closings.length === 0 && !loadError ? (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-10 text-center">
               <div className="w-14 h-14 bg-slate-100 text-slate-400 rounded-full flex items-center justify-center mx-auto mb-3">

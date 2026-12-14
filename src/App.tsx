@@ -20,9 +20,10 @@ import { MonthlyClosingView } from './components/closing/MonthlyClosingView';
 import { PosUploadView } from './components/upload/PosUploadView';
 import { AuditLogsView } from './components/admin/AuditLogsView';
 import { UsersSettingsView } from './components/admin/UsersSettingsView';
+import { LoadingState } from './components/common/LoadingState';
 
 const MainLayout: React.FC = () => {
-  const { currentUser, activeTab, setActiveTab, authReady, recoveryMode } = useApp();
+  const { currentUser, activeTab, setActiveTab, authReady, recoveryMode, isLoadingData } = useApp();
   const [complaintOpen, setComplaintOpen] = useState(false);
 
   // Route guard: never stay on a tab the current role may not open
@@ -33,12 +34,7 @@ const MainLayout: React.FC = () => {
   }, [currentUser, activeTab, setActiveTab]);
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center gap-3" dir="rtl">
-        <div className="w-10 h-10 rounded-full border-4 border-white/20 border-t-red-500 animate-spin" />
-        <p className="text-xs font-bold text-white/70">جاري التحقق من الجلسة…</p>
-      </div>
-    );
+    return <LoadingState fullScreen label="جاري التحقق من الجلسة…" detail="بنجهّز دخولك بأمان" />;
   }
 
   if (recoveryMode) {
@@ -47,6 +43,10 @@ const MainLayout: React.FC = () => {
 
   if (!currentUser) {
     return <AuthScreen />;
+  }
+
+  if (isLoadingData) {
+    return <LoadingState fullScreen label="جاري تجهيز مساحة العمل…" detail="بنحمّل الطلبات والمكالمات والإعدادات" />;
   }
 
   const renderActiveView = () => {
@@ -97,7 +97,7 @@ const MainLayout: React.FC = () => {
 
         {/* Dynamic Content View Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0 overflow-hidden">
-          {renderActiveView()}
+          <div key={activeTab} className="animate-view-enter">{renderActiveView()}</div>
         </main>
       </div>
 

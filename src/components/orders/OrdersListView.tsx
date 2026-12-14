@@ -16,6 +16,7 @@ import { ZeroState } from '../common/ZeroState';
 import { Order } from '../../types';
 import { formatItemName } from '../../services/arabicItemFixer';
 import { supabase, transformOrderFromDb } from '../../services/supabase';
+import { LoadingState } from '../common/LoadingState';
 
 const PAGE_SIZE = 50;
 
@@ -162,7 +163,7 @@ export const OrdersListView: React.FC = () => {
             سجل جميع الطلبات والعملاء ({totalCount})
           </h2>
           {isLoadingPage && (
-            <span className="text-2xs text-slate-400 font-semibold">جارِ التحميل...</span>
+            <LoadingState compact label="جاري تحميل الصفحة…" />
           )}
         </div>
 
@@ -216,6 +217,14 @@ export const OrdersListView: React.FC = () => {
                           ? 'تمام'
                           : order.status === 'contacted_problem'
                           ? 'مشكلة'
+                          : order.status === 'no_answer'
+                          ? 'لم يرد'
+                          : order.status === 'unavailable'
+                          ? 'غير متاح'
+                          : order.status === 'callback_requested'
+                          ? 'طلب معاودة الاتصال'
+                          : order.status === 'in_progress'
+                          ? 'قيد الاتصال'
                           : order.status === 'pending'
                           ? 'بانتظار المتابعة'
                           : 'متابع'}

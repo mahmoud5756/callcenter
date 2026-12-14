@@ -8,16 +8,17 @@ const escapeHtml = (value: unknown) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 
-const printDocument = (title: string, body: string) => {
-  const printWindow = window.open('', '_blank', 'noopener,noreferrer,width=1100,height=800');
+const printDocument = (title: string, body: string, orientation: 'portrait' | 'landscape' = 'portrait') => {
+  const printWindow = window.open('', '_blank', 'width=1100,height=800');
   if (!printWindow) {
     window.alert('اسمح بفتح النوافذ المنبثقة علشان تقدر تحفظ التقرير PDF.');
     return;
   }
+  printWindow.opener = null;
 
   printWindow.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
     <style>
-      @page { size: A4; margin: 14mm; }
+      @page { size: A4 ${orientation}; margin: 12mm; }
       * { box-sizing: border-box; }
       body { font-family: Arial, Tahoma, sans-serif; color: #172033; margin: 0; font-size: 11px; }
       h1 { font-size: 22px; margin: 0 0 5px; color: #991b1b; }
@@ -39,39 +40,18 @@ const printDocument = (title: string, body: string) => {
   printWindow.document.close();
 };
 
-export interface DailyPdfRow {
-  agentName: string;
-  total: number;
-  tamam: number;
-  problems: number;
-  noAnswer: number;
-  callbacks: number;
-  remaining: number;
+export interface DailyPdfRow { agentId: string; agentName: string; calls: number; tamam: number; problems: number; noAnswer: number; unavailable: number; callbacks: number; newOrders: number; backlog: number; remaining: number; activeCalls: number; }
+export interface DailyPdfSnapshot {
+  date: string; rows: DailyPdfRow[];
+  totals: { newOrders: number; uniqueCustomers: number; attemptedCalls: number; tamam: number; problems: number; noAnswer: number; unavailable: number; callbacks: number; remainingNew: number; remainingBacklog: number; remainingTotal: number; activeCalls: number };
+  unassigned: { newOrders: number; backlog: number; remaining: number; activeCalls: number };
 }
-
-export const printDailyFeedbackReport = (args: {
-  date: string;
-  rows: DailyPdfRow[];
-  unassignedRemaining: number;
-  totals: { feedbacks: number; tamam: number; problems: number; remaining: number };
-}) => {
-  const { date, rows, unassignedRemaining, totals } = args;
-  const tableRows = rows
-    .map(
-      (row) => `<tr><td>${escapeHtml(row.agentName)}</td><td>${row.total}</td><td>${row.tamam}</td><td>${row.problems}</td><td>${row.noAnswer}</td><td>${row.callbacks}</td><td>${row.remaining}</td></tr>`
-    )
-    .join('');
-
-  printDocument(
-    `التقرير اليومي - ${date}`,
-    `<h1>التقرير اليومي لأداء الموظفين</h1><div class="meta">التاريخ: ${escapeHtml(date)}</div>
-      <div class="cards"><div class="card"><div class="label">إجمالي الـ Feedback</div><div class="value">${totals.feedbacks}</div></div>
-      <div class="card"><div class="label">حالات تمام</div><div class="value">${totals.tamam}</div></div>
-      <div class="card"><div class="label">مشاكل مسجلة</div><div class="value">${totals.problems}</div></div>
-      <div class="card"><div class="label">المتبقي للغد</div><div class="value">${totals.remaining + unassignedRemaining}</div></div></div>
-      <h2>تفصيل الموظفين</h2><table><thead><tr><th>الموظف</th><th>إجمالي Feedback</th><th>تمام</th><th>مشاكل</th><th>لم يرد / غير متاح</th><th>معاودة اتصال</th><th>المتبقي للغد</th></tr></thead><tbody>${tableRows || '<tr><td colspan="7">لا توجد بيانات</td></tr>'}</tbody></table>
-      <div class="warning">طلبات غير موزعة للغد: <strong>${unassignedRemaining}</strong></div>`
-  );
+export const printDailyFeedbackReport = (snapshot: DailyPdfSnapshot) => {
+  const { date, rows, totals, unassigned } = snapshot;
+  const tableRows = rows.map((row) => `<tr><td>${escapeHtml(row.agentName)}</td><td>${row.newOrders}</td><td>${row.backlog}</td><td>${row.calls}</td><td>${row.tamam}</td><td>${row.problems}</td><td>${row.noAnswer}</td><td>${row.unavailable}</td><td>${row.callbacks}</td><td>${row.remaining}</td><td>${row.activeCalls}</td></tr>`).join('');
+  printDocument(`التقرير اليومي - ${date}`, `<h1>التقرير اليومي لمركز خدمة العملاء</h1><div class="meta">التاريخ: ${escapeHtml(date)} | المكالمات = محاولات مسجلة | لم يرد وغير متاح نتيجتان نهائيتان لمحاولة اليوم</div>
+    <div class="cards"><div class="card"><div class="label">طلبات جديدة اليوم</div><div class="value">${totals.newOrders}</div></div><div class="card"><div class="label">عملاء فريدون ضمن الطلبات الجديدة</div><div class="value">${totals.uniqueCustomers}</div></div><div class="card"><div class="label">محاولات الاتصال المسجلة</div><div class="value">${totals.attemptedCalls}</div></div><div class="card"><div class="label">المتبقي للاتصال فعلاً</div><div class="value">${totals.remainingTotal}</div></div><div class="card"><div class="label">متبقي من طلبات اليوم</div><div class="value">${totals.remainingNew}</div></div><div class="card"><div class="label">متبقي من أيام سابقة</div><div class="value">${totals.remainingBacklog}</div></div><div class="card"><div class="label">لم يرد</div><div class="value">${totals.noAnswer}</div></div><div class="card"><div class="label">غير متاح</div><div class="value">${totals.unavailable}</div></div></div>
+    <h2>تفصيل الموظفين</h2><table><thead><tr><th>الموظف</th><th>طلبات جديدة</th><th>قديم متبقٍ</th><th>محاولات</th><th>راضي</th><th>مشكلة</th><th>لم يرد</th><th>غير متاح</th><th>معاودة اتصال</th><th>متبقي</th><th>قيد المحاولة</th></tr></thead><tbody>${tableRows || '<tr><td colspan="11">لا توجد بيانات</td></tr>'}<tr><td>غير موزع</td><td>${unassigned.newOrders}</td><td>${unassigned.backlog}</td><td colspan="6">طلبات تحتاج توزيعاً أو استكمال إسناد</td><td>${unassigned.remaining}</td><td>${unassigned.activeCalls}</td></tr></tbody></table><div class="warning">المتبقي يشمل الطلبات غير المتصل بها وطلبات معاودة الاتصال فقط. لا يشمل «لم يرد» أو «غير متاح». الطلبات القديمة المفتوحة معروضة منفصلة عن طلبات اليوم. عدد الطلبات والعملاء الفريدين ومحاولات الاتصال مقاييس مستقلة.</div>`, 'landscape');
 };
 
 export const printMonthlyPerformanceReport = (args: {
