@@ -37,6 +37,16 @@ export const findReorderFor = (voidOrder: Order, orders: Order[]): Order | undef
   );
 };
 
+/** Resolve legacy links stored as either a database id or an order number. */
+export const findReplacementOrder = (order: Order, orders: Order[]): Order | undefined => {
+  if (!order.replacementForOrderId) return undefined;
+  return orders.find(
+    (candidate) =>
+      candidate.id === order.replacementForOrderId ||
+      candidate.orderNumber === order.replacementForOrderId
+  );
+};
+
 /** ids of void orders that already have a replacement (re-order) */
 export const buildLinkedReorderSet = (orders: Order[]): Set<string> => {
   const s = new Set<string>();

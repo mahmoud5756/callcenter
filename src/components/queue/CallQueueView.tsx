@@ -21,6 +21,7 @@ import { OrderItemsList } from '../common/OrderItemsList';
 import { OrderStatus, Order } from '../../types';
 import { formatItemName } from '../../services/arabicItemFixer';
 import { formatCompensationType } from '../../services/compensationHelpers';
+import { findReplacementOrder } from '../../services/archiveRules';
 
 interface CallQueueViewProps {
   // 'today' = the live active queue (today's orders only, per spec).
@@ -59,7 +60,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   // still pending don't just disappear though - they show up in the
   // "previous" scope of this same view (a separate page/tab) so they stay
   // actionable instead of being stranded in the read-only archive log.
-  const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayIso = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }, []);
   const scopedActionableOrders = useMemo(
     () =>
       orders.filter((order) =>
@@ -93,7 +97,8 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           : statusFilter === 'pending_all'
           ? order.status === 'pending' ||
             order.status === 'callback_requested' ||
-            order.status === 'no_answer'
+            order.status === 'no_answer' ||
+            order.status === 'unavailable'
           : order.status === statusFilter;
 
       const matchBranch = branchFilter === 'all' ? true : order.branchName === branchFilter;
@@ -329,6 +334,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           /* Cards Grid View: Compact, High-Density, Prominent Hierarchy */
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
             {filteredOrders.map((order) => {
+              const replacementOrder = findReplacementOrder(order, allOrders);
               const isLockedByOther =
                 order.lockedByUserId &&
                 order.lockedByUserId !== currentUser?.id &&
@@ -358,8 +364,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                       </div>
                       <span className="font-mono text-3xs bg-amber-600/30 px-1.5 py-0.5 rounded font-black">
                         #
-                        {allOrders.find((o) => o.id === order.replacementForOrderId)
-                          ?.orderNumber || order.replacementForOrderId}
+                        {replacementOrder?.orderNumber || 'طلب سابق ملغي'}
                       </span>
                     </div>
                   )}
@@ -523,6 +528,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredOrders.map((order) => {
+                    const replacementOrder = findReplacementOrder(order, allOrders);
                     const isLockedByOther =
                       order.lockedByUserId &&
                       order.lockedByUserId !== currentUser?.id &&
@@ -545,8 +551,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                           {order.replacementForOrderId && (
                             <span className="inline-block mt-0.5 text-3xs font-black text-amber-800 bg-amber-100 px-1 py-0.2 rounded">
                               بديل #
-                              {allOrders.find((o) => o.id === order.replacementForOrderId)
-                                ?.orderNumber || order.replacementForOrderId}
+                                {replacementOrder?.orderNumber || 'طلب سابق ملغي'}
                             </span>
                           )}
                         </td>

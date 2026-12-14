@@ -24,6 +24,7 @@ import {
   saveClosing,
 } from '../../services/monthlyClosing';
 import { formatMonthLabel } from '../../services/archiveRules';
+import { printMonthlyPerformanceReport } from '../../services/reportPdf';
 
 const num = (n: number) => n.toLocaleString('en-US');
 
@@ -476,6 +477,13 @@ export const MonthlyClosingView: React.FC = () => {
                     <DownloadIcon size={15} />
                     <span>نسخة CSV من VOID والمشاكل</span>
                   </button>
+                  <button
+                    onClick={() => printMonthlyPerformanceReport({ month, snapshot: preview.snapshot, carried: preview.carried })}
+                    className="inline-flex items-center gap-2 px-4 py-3 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    <DownloadIcon size={15} />
+                    <span>تقرير شهري PDF / طباعة</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -703,6 +711,13 @@ export const MonthlyClosingView: React.FC = () => {
                         >
                           <DownloadIcon size={12} />
                           <span>CSV</span>
+                        </button>
+                        <button
+                          onClick={() => printMonthlyPerformanceReport({ month: c.month, snapshot: c.snapshot, carried: c.carriedOver })}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-2xs font-bold rounded-lg cursor-pointer"
+                        >
+                          <DownloadIcon size={12} />
+                          <span>PDF</span>
                         </button>
                         {isAdmin && (
                           <button

@@ -1,0 +1,104 @@
+import type { MonthSnapshot } from '../types';
+
+const escapeHtml = (value: unknown) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+
+const printDocument = (title: string, body: string) => {
+  const printWindow = window.open('', '_blank', 'noopener,noreferrer,width=1100,height=800');
+  if (!printWindow) {
+    window.alert('اسمح بفتح النوافذ المنبثقة علشان تقدر تحفظ التقرير PDF.');
+    return;
+  }
+
+  printWindow.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
+    <style>
+      @page { size: A4; margin: 14mm; }
+      * { box-sizing: border-box; }
+      body { font-family: Arial, Tahoma, sans-serif; color: #172033; margin: 0; font-size: 11px; }
+      h1 { font-size: 22px; margin: 0 0 5px; color: #991b1b; }
+      h2 { font-size: 14px; margin: 18px 0 8px; color: #334155; border-bottom: 2px solid #fecaca; padding-bottom: 5px; }
+      .meta { color: #64748b; margin-bottom: 16px; }
+      .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 18px; }
+      .card { border: 1px solid #dbe3ef; border-radius: 8px; padding: 9px; background: #f8fafc; }
+      .card .label { color: #64748b; font-size: 10px; }
+      .card .value { font-size: 18px; font-weight: 700; margin-top: 4px; }
+      table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; }
+      th { background: #f1f5f9; font-weight: 700; }
+      th, td { border: 1px solid #cbd5e1; padding: 6px 7px; text-align: right; }
+      .muted { color: #64748b; }
+      .warning { background: #fffbeb; border: 1px solid #fcd34d; padding: 9px; border-radius: 7px; }
+      .footer { margin-top: 20px; color: #94a3b8; font-size: 9px; border-top: 1px solid #e2e8f0; padding-top: 7px; }
+      @media print { .no-print { display: none; } tr { break-inside: avoid; } }
+    </style></head><body>${body}<div class="footer">تم إنشاء التقرير من نظام خدمة العملاء — ${new Date().toLocaleString('ar-EG')}</div>
+    <script>window.onload = function(){ window.focus(); window.print(); };</script></body></html>`);
+  printWindow.document.close();
+};
+
+export interface DailyPdfRow {
+  agentName: string;
+  total: number;
+  tamam: number;
+  problems: number;
+  noAnswer: number;
+  callbacks: number;
+  remaining: number;
+}
+
+export const printDailyFeedbackReport = (args: {
+  date: string;
+  rows: DailyPdfRow[];
+  unassignedRemaining: number;
+  totals: { feedbacks: number; tamam: number; problems: number; remaining: number };
+}) => {
+  const { date, rows, unassignedRemaining, totals } = args;
+  const tableRows = rows
+    .map(
+      (row) => `<tr><td>${escapeHtml(row.agentName)}</td><td>${row.total}</td><td>${row.tamam}</td><td>${row.problems}</td><td>${row.noAnswer}</td><td>${row.callbacks}</td><td>${row.remaining}</td></tr>`
+    )
+    .join('');
+
+  printDocument(
+    `التقرير اليومي - ${date}`,
+    `<h1>التقرير اليومي لأداء الموظفين</h1><div class="meta">التاريخ: ${escapeHtml(date)}</div>
+      <div class="cards"><div class="card"><div class="label">إجمالي الـ Feedback</div><div class="value">${totals.feedbacks}</div></div>
+      <div class="card"><div class="label">حالات تمام</div><div class="value">${totals.tamam}</div></div>
+      <div class="card"><div class="label">مشاكل مسجلة</div><div class="value">${totals.problems}</div></div>
+      <div class="card"><div class="label">المتبقي للغد</div><div class="value">${totals.remaining + unassignedRemaining}</div></div></div>
+      <h2>تفصيل الموظفين</h2><table><thead><tr><th>الموظف</th><th>إجمالي Feedback</th><th>تمام</th><th>مشاكل</th><th>لم يرد / غير متاح</th><th>معاودة اتصال</th><th>المتبقي للغد</th></tr></thead><tbody>${tableRows || '<tr><td colspan="7">لا توجد بيانات</td></tr>'}</tbody></table>
+      <div class="warning">طلبات غير موزعة للغد: <strong>${unassignedRemaining}</strong></div>`
+  );
+};
+
+export const printMonthlyPerformanceReport = (args: {
+  month: string;
+  snapshot: MonthSnapshot;
+  carried: { openProblems: number; pendingVoids: number; pendingCompensations: number };
+}) => {
+  const { month, snapshot: s, carried } = args;
+  const agentRows = s.byAgent.map((a) => `<tr><td>${escapeHtml(a.agent)}</td><td>${a.calls}</td><td>${a.problemsLogged}</td></tr>`).join('');
+  const branchRows = s.byBranch.map((b) => `<tr><td>${escapeHtml(b.branch)}</td><td>${b.orders}</td><td>${b.voids}</td><td>${b.problems}</td><td>${b.sales.toLocaleString('en-US')}</td></tr>`).join('');
+  const problemRows = s.problems.byType.slice(0, 12).map((p) => `<tr><td>${escapeHtml(p.label)}</td><td>${p.count}</td></tr>`).join('');
+
+  printDocument(
+    `التقرير الشهري - ${month}`,
+    `<h1>التقرير الشهري لخدمة العملاء</h1><div class="meta">الشهر: ${escapeHtml(month)}</div>
+      <div class="cards"><div class="card"><div class="label">الأوردرات الصحيحة</div><div class="value">${s.orders.valid}</div></div>
+      <div class="card"><div class="label">إجمالي المبيعات</div><div class="value">${s.orders.totalSales.toLocaleString('en-US')}</div></div>
+      <div class="card"><div class="label">إجمالي المكالمات</div><div class="value">${s.calls.total}</div></div>
+      <div class="card"><div class="label">نسبة الوصول</div><div class="value">${s.contactedRate}%</div></div>
+      <div class="card"><div class="label">إجمالي المشاكل</div><div class="value">${s.problems.total}</div></div>
+      <div class="card"><div class="label">المشاكل المحلولة</div><div class="value">${s.problems.resolved}</div></div>
+      <div class="card"><div class="label">أوردرات VOID</div><div class="value">${s.voids.total}</div></div>
+      <div class="card"><div class="label">التعويضات المعلقة</div><div class="value">${s.compensation.pending}</div></div></div>
+      <h2>نتائج التواصل</h2><table><thead><tr><th>تمام</th><th>مشكلة</th><th>لم يرد</th><th>غير متاح</th><th>معاودة اتصال</th><th>متوسط حل المشكلة (ساعة)</th></tr></thead><tbody><tr><td>${s.calls.ok}</td><td>${s.calls.problem}</td><td>${s.calls.noAnswer}</td><td>${s.calls.unavailable}</td><td>${s.calls.callback}</td><td>${s.problems.avgResolutionHours}</td></tr></tbody></table>
+      <h2>أداء الموظفين</h2><table><thead><tr><th>الموظف</th><th>المكالمات</th><th>المشاكل المسجلة</th></tr></thead><tbody>${agentRows || '<tr><td colspan="3">لا توجد بيانات</td></tr>'}</tbody></table>
+      <h2>أداء الفروع</h2><table><thead><tr><th>الفرع</th><th>الأوردرات</th><th>VOID</th><th>المشاكل</th><th>المبيعات</th></tr></thead><tbody>${branchRows || '<tr><td colspan="5">لا توجد بيانات</td></tr>'}</tbody></table>
+      <h2>أكثر أنواع المشاكل</h2><table><thead><tr><th>نوع المشكلة</th><th>العدد</th></tr></thead><tbody>${problemRows || '<tr><td colspan="2">لا توجد بيانات</td></tr>'}</tbody></table>
+      <div class="warning">المرحّل للشهر التالي: ${carried.openProblems} مشكلة مفتوحة، ${carried.pendingVoids} VOID معلّق، ${carried.pendingCompensations} تعويض معلّق.</div>`
+  );
+};

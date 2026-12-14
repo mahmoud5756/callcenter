@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DownloadIcon, CalendarIcon, CheckCircleIcon, ClockIcon, UsersIcon } from '../icons/SvgIcons';
+import { printDailyFeedbackReport } from '../../services/reportPdf';
 
 const PENDING_STATUSES = new Set(['pending', 'callback_requested', 'no_answer', 'unavailable']);
 
@@ -94,6 +95,23 @@ export const DailyReport: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const printDailyPdf = () => {
+    printDailyFeedbackReport({
+      date: selectedDate,
+      rows: rows.map((row) => ({
+        agentName: row.agent.name,
+        total: row.total,
+        tamam: row.tamam,
+        problems: row.problems,
+        noAnswer: row.noAnswer,
+        callbacks: row.callbacks,
+        remaining: row.remaining,
+      })),
+      unassignedRemaining,
+      totals,
+    });
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -121,6 +139,13 @@ export const DailyReport: React.FC = () => {
           >
             <DownloadIcon size={15} />
             تصدير
+          </button>
+          <button
+            onClick={printDailyPdf}
+            className="inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors"
+          >
+            <DownloadIcon size={15} />
+            PDF / طباعة
           </button>
         </div>
       </div>

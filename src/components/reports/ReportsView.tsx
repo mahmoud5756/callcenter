@@ -15,10 +15,11 @@ import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllP
 import { ZeroState } from '../common/ZeroState';
 import { formatProblemType } from '../../services/problemLabels';
 import { DailyReport } from './DailyReport';
+import { MonthlyAgentComparison, WeeklyReport } from './PerformanceReports';
 
 export const ReportsView: React.FC = () => {
   const { allOrders, voidOrders, problems, customerCalls, users, exportCsvReport } = useApp();
-  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
+  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
 
   const validOrders = allOrders.filter((o) => !o.isVoid);
 
@@ -115,7 +116,7 @@ export const ReportsView: React.FC = () => {
             </p>
           </div>
 
-          {activeReportTab !== 'daily' && (
+          {activeReportTab !== 'daily' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
             <button
               onClick={() =>
                 activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems)
@@ -143,6 +144,8 @@ export const ReportsView: React.FC = () => {
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-slate-100">
           {[
             { id: 'daily', label: 'التقرير اليومي للموظفين' },
+            { id: 'weekly', label: 'الإحصائيات الأسبوعية' },
+            { id: 'comparison', label: 'مقارنة الموظفين بالشهر السابق' },
             { id: 'calls', label: 'تقرير المكالمات والتواصل' },
             { id: 'problems', label: 'أنواع المشاكل الأكثر تكراراً' },
             { id: 'agents', label: 'إنتاجية وجودة موظفي الكول سنتر' },
@@ -170,6 +173,18 @@ export const ReportsView: React.FC = () => {
       {activeReportTab === 'daily' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
           <DailyReport />
+        </div>
+      )}
+
+      {activeReportTab === 'weekly' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+          <WeeklyReport />
+        </div>
+      )}
+
+      {activeReportTab === 'comparison' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+          <MonthlyAgentComparison />
         </div>
       )}
 

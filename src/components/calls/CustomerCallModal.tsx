@@ -29,6 +29,7 @@ import { formatItemName } from '../../services/arabicItemFixer';
 import { findCustomerProblems } from '../../services/customerHistory';
 import { CustomerProblemHistory } from '../customers/CustomerProblemHistory';
 import { formatCompensationType } from '../../services/compensationHelpers';
+import { findReplacementOrder } from '../../services/archiveRules';
 import { CompensationPicker } from '../common/CompensationPicker';
 import { ProblemTypePicker, ProblemItem } from '../common/ProblemTypePicker';
 import {
@@ -76,6 +77,7 @@ export const CustomerCallModal: React.FC = () => {
   const [showScriptDrawer, setShowScriptDrawer] = useState<boolean>(true);
 
   const order = allOrders.find((o) => o.id === activeCallModalOrderId);
+  const replacementOrder = order ? findReplacementOrder(order, allOrders) : undefined;
 
   // Derived from the multi-select: which side(s) the selected problems belong to
   const hasCcProblem = problemItems.some((i) => i.source === 'call_center');
@@ -420,8 +422,7 @@ export const CustomerCallModal: React.FC = () => {
               <div>
                 <h4 className="font-bold text-xs text-amber-950 mb-0.5">
                   تنبيه ذكي: أوردر بديل لأوردر سابق ملغي (#
-                  {allOrders.find((o) => o.id === order.replacementForOrderId)?.orderNumber ||
-                    order.replacementForOrderId}
+                  {replacementOrder?.orderNumber || 'طلب سابق ملغي'}
                   )
                 </h4>
                 <p className="text-2xs text-amber-800 leading-relaxed">
