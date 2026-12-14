@@ -63,6 +63,15 @@ const openTelFallback = (protocol: 'tel' | 'sip', phone: string, sipServer?: str
   setTimeout(() => document.body.removeChild(a), 500);
 };
 
+const openAppProtocol = (num: string): void => {
+  const a = document.createElement('a');
+  a.href = `bobwich-phone://dial?number=${encodeURIComponent(num)}`;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => document.body.removeChild(a), 500);
+};
+
 /** Dials straight through the local Bobwich Phone app (http://127.0.0.1:47831).
  *  If that app is not running / reachable, falls back to the tel:/sip: link.
  *  The number is also copied to the clipboard as a last-resort fallback. */
@@ -97,12 +106,12 @@ export const dialNumber = (protocol: 'tel' | 'sip', phone: string, sipServer?: s
     .catch((err) => {
       clearTimeout(timer);
       console.error('[dial] Bobwich Phone bridge unreachable:', err);
+      // Fallback 1: private protocol registered by Bobwich Phone (first time the
+      // browser asks "Open Bobwich Phone?" - tick "Always allow").
+      openAppProtocol(num);
+      // Optional fallback 2: classic tel: link (MicroSIP etc.), opt-in only.
       let useTel = false;
       try { useTel = localStorage.getItem('bobwichTelFallback') === '1'; } catch { /* ignore */ }
-      if (useTel) {
-        openTelFallback(protocol, phone, sipServer);
-      } else {
-        showDialToast('تعذر الوصول لتطبيق Bobwich Phone - تأكد إنه شغّال، واسمح للموقع بالوصول للشبكة المحلية (أيقونة القفل بجانب العنوان). الرقم اتنسخ.');
-      }
+      if (useTel) openTelFallback(protocol, phone, sipServer);
     });
 };
