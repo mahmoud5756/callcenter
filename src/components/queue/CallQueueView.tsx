@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { PhoneNumber } from '../common/PhoneNumber';
 import { useApp } from '../../context/AppContext';
 import {
@@ -22,6 +22,9 @@ import { OrderStatus, Order } from '../../types';
 import { formatItemName } from '../../services/arabicItemFixer';
 import { formatCompensationType } from '../../services/compensationHelpers';
 import { findReplacementOrder } from '../../services/archiveRules';
+import { LoadingState } from '../common/LoadingState';
+
+const QUEUE_BATCH_SIZE = 24;
 
 interface CallQueueViewProps {
   // 'today' = the live active queue (today's orders only, per spec).
@@ -33,6 +36,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   const {
     orders,
     allOrders,
+    customerCalls,
     problems,
     setActiveCallModalOrderId,
     triggerClickToCall,
@@ -53,6 +57,8 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [sortMode, setSortMode] = useState<'algorithm' | 'time' | 'amount'>('algorithm');
   const [viewLayout, setViewLayout] = useState<'cards' | 'table'>('cards');
+  const [visibleCount, setVisibleCount] = useState(QUEUE_BATCH_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   // No-answer/unavailable are final outcomes for today's attempt. They leave
   // today's queue, then re-enter the older follow-up queue on a later day.
@@ -60,15 +66,23 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }, []);
+  const failedAttemptsToday = useMemo(() => new Set(customerCalls
+    .filter((call) => {
+      const created = new Date(call.createdAt);
+      const callDate = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`;
+      return callDate === todayIso && (call.callResult === 'no_answer' || call.callResult === 'unavailable');
+    })
+    .map((call) => call.orderId)), [customerCalls, todayIso]);
   const scopedActionableOrders = useMemo(
     () =>
       orders.filter(
         (order) =>
           (scope === 'today'
             ? order.orderDate === todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
-            : order.orderDate < todayIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status))
+            : order.orderDate < todayIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status) &&
+              (!(order.status === 'no_answer' || order.status === 'unavailable') || !failedAttemptsToday.has(order.id)))
       ),
-    [orders, todayIso, scope]
+    [orders, todayIso, scope, failedAttemptsToday]
   );
 
   const branches = useMemo(() => {
@@ -115,6 +129,21 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     return result;
   }, [scopedActionableOrders, searchTerm, statusFilter, branchFilter, priorityFilter, sortMode]);
 
+  useEffect(() => {
+    setVisibleCount(QUEUE_BATCH_SIZE);
+    setIsLoadingMore(false);
+  }, [searchTerm, statusFilter, branchFilter, priorityFilter, sortMode, scope]);
+
+  const visibleOrders = filteredOrders.slice(0, visibleCount);
+  const loadMore = () => {
+    if (isLoadingMore) return;
+    setIsLoadingMore(true);
+    window.setTimeout(() => {
+      setVisibleCount((current) => Math.min(current + QUEUE_BATCH_SIZE, filteredOrders.length));
+      setIsLoadingMore(false);
+    }, 180);
+  };
+
   const pendingCompensationByPhone = useMemo(() => {
     const map = new Map<string, typeof problems[number]>();
     problems.forEach((problem) => {
@@ -145,7 +174,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     );
   }
 
-  const getStatusBadge = (status: OrderStatus) => {
+  const getStatusBadge = (status: OrderStatus, isRetryQueue = false) => {
     switch (status) {
       case 'contacted_tamam':
         return (
@@ -166,12 +195,14 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           </span>
         );
       case 'no_answer':
+        if (isRetryQueue) return <span title="آخر محاولة مسجلة: لم يرد" className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">إعادة محاولة اليوم</span>;
         return (
           <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
             لم يرد
           </span>
         );
       case 'unavailable':
+        if (isRetryQueue) return <span title="آخر محاولة مسجلة: غير متاح" className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">إعادة محاولة اليوم</span>;
         return (
           <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
             غير متاح
@@ -324,7 +355,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-bold text-slate-900">
-              {scope === 'today' ? 'طابور المكالمات الأساسي' : 'الطلبات السابقة المعلقة'} ({filteredOrders.length})
+              {scope === 'today' ? 'طابور المكالمات الأساسي' : 'متابعة الطلبات السابقة'} ({filteredOrders.length})
             </h2>
             <span className="text-xs text-slate-500">
               {currentUser?.role === 'customer_service'
@@ -340,8 +371,8 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           </div>
         ) : viewLayout === 'cards' ? (
           /* Cards Grid View: Compact, High-Density, Prominent Hierarchy */
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
-            {filteredOrders.map((order) => {
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5">
+            {visibleOrders.map((order) => {
               const replacementOrder = findReplacementOrder(order, allOrders);
               const isLockedByOther =
                 order.lockedByUserId &&
@@ -355,8 +386,8 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               return (
                 <div
                   key={order.id}
-                  className={`bg-white rounded-2xl border border-slate-200 shadow-2xs hover:shadow-md transition-all duration-150 flex flex-col justify-between overflow-hidden p-3.5 sm:p-4 space-y-2.5 ${
-                    order.priorityLevel === 'critical' ? 'ring-2 ring-red-400/60' : ''
+                  className={`bg-white rounded-2xl border border-slate-200 shadow-sm hover:border-slate-300 hover:shadow-md transition-all duration-200 flex flex-col justify-between overflow-hidden p-4 sm:p-5 space-y-3 ${
+                    order.priorityLevel === 'critical' ? 'border-r-4 border-r-red-400' : ''
                   }`}
                 >
                   {/* Re-order Top Banner (Prominent and distinct) */}
@@ -410,7 +441,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                     </div>
 
                     <div className="flex flex-col items-end gap-1 shrink-0">
-                      {getStatusBadge(order.status)}
+                      {getStatusBadge(order.status, scope === 'previous')}
                       {order.priorityLevel === 'critical' && (
                         <span className="inline-flex items-center gap-1 text-3xs font-black text-red-600 bg-red-50 px-1.5 py-0.5 rounded-md border border-red-200">
                           <FlameIcon size={11} />
@@ -531,7 +562,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredOrders.map((order) => {
+                  {visibleOrders.map((order) => {
                     const replacementOrder = findReplacementOrder(order, allOrders);
                     const isLockedByOther =
                       order.lockedByUserId &&
@@ -590,7 +621,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                         </td>
                         <td className="p-3">
                           <div className="flex flex-col items-start gap-1">
-                            {getStatusBadge(order.status)}
+                            {getStatusBadge(order.status, scope === 'previous')}
                             {order.priorityLevel === 'critical' && (
                               <span className="inline-flex items-center gap-0.5 text-3xs font-black text-red-600 bg-red-50 px-1 py-0.2 rounded border border-red-200">
                                 <FlameIcon size={10} />
@@ -631,6 +662,17 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+        {filteredOrders.length > 0 && (
+          <div className="flex flex-col items-center gap-2 pt-1">
+            <span className="text-[11px] font-semibold text-slate-500">يتم عرض {Math.min(visibleOrders.length, filteredOrders.length).toLocaleString('ar-EG')} من {filteredOrders.length.toLocaleString('ar-EG')} طلباً</span>
+            {visibleOrders.length < filteredOrders.length && (
+              isLoadingMore ? <LoadingState compact label="جاري تجهيز الدفعة التالية…" /> :
+              <button type="button" onClick={loadMore} className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-xs font-extrabold text-slate-700 shadow-sm transition hover:border-red-200 hover:bg-red-50 hover:text-red-700">
+                عرض {Math.min(QUEUE_BATCH_SIZE, filteredOrders.length - visibleOrders.length)} طلبات إضافية
+              </button>
+            )}
           </div>
         )}
       </div>

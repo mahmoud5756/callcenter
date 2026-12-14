@@ -39,8 +39,8 @@ const fetchEveryPage = async (makeQuery: () => any): Promise<DbOrderRow[]> => {
   return rows;
 };
 const isOpenStatus = (status: string) => OPEN_DB_STATUSES.includes(status);
-const isFailedPreviousAttempt = (order: DbOrderRow, selectedDate: string) =>
-  order.order_date < selectedDate && PREVIOUS_ATTEMPT_STATUSES.includes(order.status);
+const isFailedPreviousAttempt = (order: DbOrderRow, selectedDate: string, failedTodayIds: Set<string>) =>
+  order.order_date < selectedDate && PREVIOUS_ATTEMPT_STATUSES.includes(order.status) && !failedTodayIds.has(order.id);
 
 export const DailyReport: React.FC = () => {
   const { users, customerCalls, currentUser, settings } = useApp();
@@ -109,8 +109,9 @@ export const DailyReport: React.FC = () => {
       now - new Date(order.locked_at).getTime() < timeoutMs
     );
     const outstandingToday = openOrders.filter((order) => order.order_date === selectedDate && isOpenStatus(order.status));
-    const outstandingBacklog = openOrders.filter((order) => isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate));
     const dayCalls = customerCalls.filter((call) => localDateIso(call.createdAt) === selectedDate);
+    const failedTodayIds = new Set(dayCalls.filter((call) => call.callResult === 'no_answer' || call.callResult === 'unavailable').map((call) => call.orderId));
+    const outstandingBacklog = openOrders.filter((order) => order.order_date < selectedDate && (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate, failedTodayIds)));
     const parent = dailyOrders.map((_, index) => index);
     const findRoot = (index: number): number => {
       if (parent[index] !== index) parent[index] = findRoot(parent[index]);
@@ -130,7 +131,7 @@ export const DailyReport: React.FC = () => {
     const rows: DailyReportRow[] = agents.map((agent) => {
       const agentCalls = dayCalls.filter((call) => call.userId === agent.id);
       const newOrders = dailyOrders.filter((order) => order.assigned_to === agent.id);
-      const agentOpen = openOrders.filter((order) => order.assigned_to === agent.id && (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate)));
+      const agentOpen = openOrders.filter((order) => order.assigned_to === agent.id && (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate, failedTodayIds)));
       const activeCalls = agentOpen.filter(activelyLocked).length;
       return {
         agentId: agent.id,
@@ -147,7 +148,7 @@ export const DailyReport: React.FC = () => {
         activeCalls,
       };
     });
-    const unassignedOpen = openOrders.filter((order) => !order.assigned_to && (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate)));
+    const unassignedOpen = openOrders.filter((order) => !order.assigned_to && (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate, failedTodayIds)));
     const unassigned = {
       newOrders: dailyOrders.filter((order) => !order.assigned_to).length,
       backlog: unassignedOpen.filter((order) => order.order_date < selectedDate && !activelyLocked(order)).length,
@@ -167,7 +168,7 @@ export const DailyReport: React.FC = () => {
         callbacks: dayCalls.filter((call) => call.callResult === 'callback_requested').length,
         remainingNew: outstandingToday.filter((order) => !activelyLocked(order)).length,
         remainingBacklog: outstandingBacklog.filter((order) => !activelyLocked(order)).length,
-        remainingTotal: openOrders.filter((order) => (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate)) && !activelyLocked(order)).length,
+        remainingTotal: openOrders.filter((order) => (isOpenStatus(order.status) || isFailedPreviousAttempt(order, selectedDate, failedTodayIds)) && !activelyLocked(order)).length,
         activeCalls: openOrders.filter((order) => isOpenStatus(order.status) && activelyLocked(order)).length,
       },
       rows,
