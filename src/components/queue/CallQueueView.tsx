@@ -66,8 +66,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   }, []);
   const scopedActionableOrders = useMemo(
     () =>
-      orders.filter((order) =>
-        scope === 'today' ? order.orderDate === todayIso : order.orderDate < todayIso
+      orders.filter(
+        (order) =>
+          order.status !== 'no_answer' &&
+          (scope === 'today' ? order.orderDate === todayIso : order.orderDate < todayIso)
       ),
     [orders, todayIso, scope]
   );
@@ -97,7 +99,6 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           : statusFilter === 'pending_all'
           ? order.status === 'pending' ||
             order.status === 'callback_requested' ||
-            order.status === 'no_answer' ||
             order.status === 'unavailable'
           : order.status === statusFilter;
 
@@ -118,6 +119,16 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
 
     return result;
   }, [scopedActionableOrders, searchTerm, statusFilter, branchFilter, priorityFilter, sortMode]);
+
+  const pendingCompensationByPhone = useMemo(() => {
+    const map = new Map<string, typeof problems[number]>();
+    problems.forEach((problem) => {
+      if (problem.compensationStatus === 'pending_compensation' && !map.has(problem.customerPhone)) {
+        map.set(problem.customerPhone, problem);
+      }
+    });
+    return map;
+  }, [problems]);
 
   if (orders.length === 0) {
     return <ZeroState title="لا توجد بيانات حتى الآن. ابدأ برفع ملف العملاء" />;
@@ -244,12 +255,11 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-red-500/20"
             >
-              <option value="all">جميع الحالات ({orders.length})</option>
+              <option value="all">جميع الحالات ({scopedActionableOrders.length})</option>
               <option value="pending_all">المتبقي للمتابعة</option>
               <option value="pending">بانتظار الاتصال</option>
               <option value="contacted_tamam">تم التواصل - تمام</option>
               <option value="contacted_problem">عنده مشكلة</option>
-              <option value="no_answer">لم يرد</option>
               <option value="unavailable">غير متاح</option>
               <option value="callback_requested">معاودة الاتصال</option>
             </select>
@@ -342,11 +352,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                 Date.now() - new Date(order.lockedAt).getTime() <
                   (settings.agentLockTimeoutMinutes || 5) * 60 * 1000;
 
-              const pendingCompensation = problems.find(
-                (p) =>
-                  p.customerPhone === order.customerPhone &&
-                  p.compensationStatus === 'pending_compensation'
-              );
+              const pendingCompensation = pendingCompensationByPhone.get(order.customerPhone);
 
               return (
                 <div
@@ -364,7 +370,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                       </div>
                       <span className="font-mono text-3xs bg-amber-600/30 px-1.5 py-0.5 rounded font-black">
                         #
-                        {replacementOrder?.orderNumber || 'طلب سابق ملغي'}
+                        {order.replacementForOrderNumber || replacementOrder?.orderNumber || 'رقم الأوردر غير متاح'}
                       </span>
                     </div>
                   )}
@@ -536,11 +542,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                       Date.now() - new Date(order.lockedAt).getTime() <
                         (settings.agentLockTimeoutMinutes || 5) * 60 * 1000;
 
-                    const pendingCompensation = problems.find(
-                      (p) =>
-                        p.customerPhone === order.customerPhone &&
-                        p.compensationStatus === 'pending_compensation'
-                    );
+                    const pendingCompensation = pendingCompensationByPhone.get(order.customerPhone);
 
                     return (
                       <tr key={order.id} className="hover:bg-slate-50/70 transition-colors">
@@ -551,7 +553,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                           {order.replacementForOrderId && (
                             <span className="inline-block mt-0.5 text-3xs font-black text-amber-800 bg-amber-100 px-1 py-0.2 rounded">
                               بديل #
-                                {replacementOrder?.orderNumber || 'طلب سابق ملغي'}
+                                {order.replacementForOrderNumber || replacementOrder?.orderNumber || 'رقم الأوردر غير متاح'}
                             </span>
                           )}
                         </td>

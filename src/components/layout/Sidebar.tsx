@@ -44,7 +44,6 @@ export const Sidebar: React.FC = () => {
   const isPendingStatus = (o: { status: string }) =>
     o.status === 'pending' ||
     o.status === 'callback_requested' ||
-    o.status === 'no_answer' ||
     o.status === 'unavailable';
 
   const todayIso = new Date().toISOString().split('T')[0];

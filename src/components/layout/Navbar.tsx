@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import {
@@ -25,12 +25,16 @@ export const Navbar: React.FC<{ onNewComplaint?: () => void }> = ({ onNewComplai
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [changePwOpen, setChangePwOpen] = useState(false);
 
-  const activeLocksCount = allOrders.filter((o) => o.lockedByUserId).length;
-  const criticalOrdersCount = orders.filter(
-    (o) =>
-      o.priorityLevel === 'critical' &&
-      (o.status === 'pending' || o.status === 'callback_requested')
-  ).length;
+  const activeLocksCount = useMemo(() => allOrders.filter((o) => o.lockedByUserId).length, [allOrders]);
+  const criticalOrdersCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          o.priorityLevel === 'critical' &&
+          (o.status === 'pending' || o.status === 'callback_requested' || o.status === 'unavailable')
+      ).length,
+    [orders]
+  );
 
   const getRoleLabel = (role: string) => {
     switch (role) {

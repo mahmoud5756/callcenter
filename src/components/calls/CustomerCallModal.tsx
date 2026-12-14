@@ -422,7 +422,7 @@ export const CustomerCallModal: React.FC = () => {
               <div>
                 <h4 className="font-bold text-xs text-amber-950 mb-0.5">
                   تنبيه ذكي: أوردر بديل لأوردر سابق ملغي (#
-                  {replacementOrder?.orderNumber || 'طلب سابق ملغي'}
+                  {order.replacementForOrderNumber || replacementOrder?.orderNumber || 'رقم الأوردر غير متاح'}
                   )
                 </h4>
                 <p className="text-2xs text-amber-800 leading-relaxed">

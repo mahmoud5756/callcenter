@@ -47,7 +47,7 @@ export const WeeklyReport: React.FC = () => {
     });
     const assignedPending = allOrders.filter((order) =>
       order.assignedToUserId === agent.id && order.orderDate <= endDate &&
-      ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status)
+      ['pending', 'callback_requested', 'unavailable'].includes(order.status)
     ).length;
     const duration = calls.reduce((sum, call) => sum + (call.callDurationSeconds || 0), 0);
     return {

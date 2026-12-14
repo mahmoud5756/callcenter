@@ -70,6 +70,7 @@ export interface Order {
   voidFollowedUpAt?: string;
   voidFollowedUpByUserName?: string;
   replacementForOrderId?: string; // Linked void order if this is a Re-order
+  replacementForOrderNumber?: string; // Human-readable number resolved from the linked void order
   assignedToUserId?: string;
   assignedToUserName?: string;
   assignedAt?: string;

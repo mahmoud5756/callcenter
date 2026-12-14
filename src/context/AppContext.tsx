@@ -336,7 +336,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         console.warn('Could not fetch orders:', ordersErr.message);
       }
 
-      const oList = (ordersData || []).map((row) => transformOrderFromDb(row, pMap));
+      // replacement_for_order_id is a UUID. Resolve those references in one
+      // lightweight lookup so the UI can always show the real order number,
+      // even when the linked void order is outside the recent 45-day window.
+      const replacementIds = Array.from(
+        new Set(
+          (ordersData || [])
+            .map((row: any) => row.replacement_for_order_id)
+            .filter((id: any): id is string => Boolean(id))
+        )
+      );
+      const replacementNumberById = new Map<string, string>();
+      if (replacementIds.length > 0) {
+        const { data: replacementRows, error: replacementErr } = await supabase
+          .from('orders')
+          .select('id, order_number')
+          .in('id', replacementIds);
+        if (replacementErr) console.warn('Could not resolve replacement order numbers:', replacementErr.message);
+        (replacementRows || []).forEach((row: any) => {
+          if (row.id && row.order_number) replacementNumberById.set(row.id, row.order_number);
+        });
+      }
+
+      const oList = (ordersData || []).map((row) => {
+        const order = transformOrderFromDb(row, pMap);
+        return {
+          ...order,
+          replacementForOrderNumber: order.replacementForOrderId
+            ? replacementNumberById.get(order.replacementForOrderId)
+            : undefined,
+        };
+      });
       setAllOrders(oList);
 
       const oMap = new Map<string, Order>();
@@ -956,11 +986,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return detectBranchAnomalies(allOrders, problems);
   }, [allOrders, problems]);
 
+  const priorityIndexes = useMemo(() => {
+    const customerProblemCounts = new Map<string, number>();
+    problems.forEach((problem) => {
+      customerProblemCounts.set(
+        problem.customerPhone,
+        (customerProblemCounts.get(problem.customerPhone) || 0) + 1
+      );
+    });
+    const anomaliesByBranch = new Map(branchAnomalies.map((anomaly) => [anomaly.branchName, anomaly]));
+    return { customerProblemCounts, anomaliesByBranch };
+  }, [problems, branchAnomalies]);
+
   // Dynamically enrich all orders with priority score & reasons
   const enrichedOrders = useMemo(() => {
     return allOrders.map((order) => {
       if (order.isVoid) return order;
-      const prio = calculateOrderPriority(order, allOrders, problems, branchAnomalies);
+      const prio = calculateOrderPriority(order, allOrders, problems, branchAnomalies, priorityIndexes);
       return {
         ...order,
         priorityScore: prio.score,
@@ -984,11 +1026,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const isPendingA =
         a.status === 'pending' ||
         a.status === 'callback_requested' ||
-        a.status === 'no_answer';
+        a.status === 'unavailable';
       const isPendingB =
         b.status === 'pending' ||
         b.status === 'callback_requested' ||
-        b.status === 'no_answer';
+        b.status === 'unavailable';
       if (isPendingA && !isPendingB) return -1;
       if (!isPendingA && isPendingB) return 1;
       return (b.priorityScore || 0) - (a.priorityScore || 0);
@@ -1357,8 +1399,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       (o) =>
         o.id !== orderId &&
         (o.status === 'pending' ||
-          o.status === 'callback_requested' ||
-          o.status === 'no_answer')
+          o.status === 'callback_requested')
     );
 
     return nextOrder ? nextOrder.id : null;

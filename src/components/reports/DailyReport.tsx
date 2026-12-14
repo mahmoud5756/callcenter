@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { DownloadIcon, CalendarIcon, CheckCircleIcon, ClockIcon, UsersIcon } from '../icons/SvgIcons';
 import { printDailyFeedbackReport } from '../../services/reportPdf';
 
-const PENDING_STATUSES = new Set(['pending', 'callback_requested', 'no_answer', 'unavailable']);
+const PENDING_STATUSES = new Set(['pending', 'callback_requested', 'unavailable']);
 
 const localDateIso = (value: Date | string) => {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -203,7 +203,7 @@ export const DailyReport: React.FC = () => {
         </table>
       </div>
       <p className="text-2xs text-slate-500">
-        المتبقي للغد = الطلبات المسندة للموظف التي تاريخها حتى التاريخ المحدد وما زالت حالتها معلقة (معلق، لم يرد، غير متاح، أو معاودة اتصال).
+        المتبقي للغد = الطلبات المسندة للموظف التي تاريخها حتى التاريخ المحدد وما زالت تحتاج متابعة (معلق، غير متاح، أو معاودة اتصال صريحة). حالة «لم يرد» لا تعود للطابور.
       </p>
     </div>
   );

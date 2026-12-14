@@ -60,7 +60,11 @@ export function calculateOrderPriority(
   order: Order,
   allOrders: Order[],
   problems: Problem[],
-  activeAnomalies: BranchAnomaly[] = []
+  activeAnomalies: BranchAnomaly[] = [],
+  indexes?: {
+    customerProblemCounts?: Map<string, number>;
+    anomaliesByBranch?: Map<string, BranchAnomaly>;
+  }
 ): {
   score: number;
   level: 'critical' | 'high' | 'medium' | 'normal';
@@ -91,16 +95,16 @@ export function calculateOrderPriority(
   }
 
   // Factor 4: Historical Customer Complaints
-  const customerPastProblems = problems.filter(
-    (p) => p.customerPhone === order.customerPhone && p.orderId !== order.id
-  );
-  if (customerPastProblems.length > 0) {
+  const customerPastProblemCount = indexes?.customerProblemCounts
+    ? Math.max(0, indexes.customerProblemCounts.get(order.customerPhone) || 0)
+    : problems.filter((p) => p.customerPhone === order.customerPhone && p.orderId !== order.id).length;
+  if (customerPastProblemCount > 0) {
     score += 25;
-    reasons.push(`العميل لديه (${customerPastProblems.length}) شكوى سابقة مسجلة`);
+    reasons.push(`العميل لديه (${customerPastProblemCount}) شكوى سابقة مسجلة`);
   }
 
   // Factor 5: Branch Anomaly Risk Factor
-  const branchAnomaly = activeAnomalies.find((a) => a.branchName === order.branchName);
+  const branchAnomaly = indexes?.anomaliesByBranch?.get(order.branchName) || activeAnomalies.find((a) => a.branchName === order.branchName);
   if (branchAnomaly) {
     score += 20;
     reasons.push(`الفرع (${order.branchName}) لديه تنبيه تشغيلي نشط (${branchAnomaly.title})`);
