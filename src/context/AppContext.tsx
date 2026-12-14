@@ -181,7 +181,7 @@ interface AppContextType {
       compensationDetails?: string;
       compensationStatus?: CompensationStatus;
     }
-  ) => Promise<string | null>; // returns next assigned order id if available
+  ) => Promise<string | null | false>; // false indicates the call log could not be saved
 
   // Assignment Actions
   assignOrdersToUser: (orderIds: string[], targetUserId: string) => Promise<void>;
@@ -1170,7 +1170,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       compensationDetails?: string;
       compensationStatus?: CompensationStatus;
     }
-  ): Promise<string | null> => {
+  ): Promise<string | null | false> => {
     const order = allOrders.find((o) => o.id === orderId);
     if (!order) return null;
 
@@ -1215,6 +1215,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     let savedCallId = callRecord.id;
     let callSaved = false;
+    let callSaveError: string | undefined;
 
     try {
       const { data: insertedCall, error: callErr } = await supabase.from('customer_calls').insert({
@@ -1227,13 +1228,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         call_started_at: nowIso,
         call_ended_at: nowIso,
       }).select('id').single();
-      if (callErr) console.error('Could not insert customer_call in DB:', callErr);
+      if (callErr) {
+        callSaveError = callErr.message;
+        console.error('Could not insert customer_call in DB:', callErr);
+      }
       else if (insertedCall?.id) {
         savedCallId = insertedCall.id;
         callSaved = true;
       }
     } catch (e) {
+      callSaveError = e instanceof Error ? e.message : 'تعذر حفظ سجل المكالمة';
       console.warn('Could not insert customer_call in DB:', e);
+    }
+    // Never mark an order no-answer without a saved call row: the queue filter
+    // relies on that row to keep today's failed attempt out of the queue.
+    if (isSupabaseConfigured() && !callSaved) {
+      console.error('Call result was not saved; order status was left unchanged:', callSaveError);
+      return false;
     }
     if (callSaved || !isSupabaseConfigured()) {
       setCustomerCalls((prev) =>

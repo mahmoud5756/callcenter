@@ -372,6 +372,7 @@ export const transformCallFromDb = (
     callResult: mapCallResultFromDb(row.result),
     notes: row.notes || undefined,
     callDurationSeconds: row.duration_seconds || 0,
-    createdAt: row.created_at || row.call_started_at || new Date().toISOString(),
+    // The attempt timestamp is authoritative for same-day queue filtering.
+    createdAt: row.call_started_at || row.created_at || new Date().toISOString(),
   };
 };

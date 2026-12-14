@@ -225,7 +225,7 @@ export const CustomerCallModal: React.FC = () => {
 
     if (savingRef.current) return;
     savingRef.current = true;
-    let nextId: string | null = null;
+    let nextId: string | null | false = null;
     try {
     const comp = problemResolutionMode === 'resolved_on_call' ? resolveCompensation(compChoice, compCatalog) : null;
     nextId = await submitCallResult(order.id, {
@@ -247,6 +247,11 @@ export const CustomerCallModal: React.FC = () => {
     });
     } finally {
       savingRef.current = false;
+    }
+
+    if (nextId === false) {
+      setValidationError('لم يتم حفظ نتيجة المكالمة؛ لم يتغير الأوردر. تحقق من الاتصال ثم حاول الحفظ مرة أخرى.');
+      return;
     }
 
     if (moveToNext) {
