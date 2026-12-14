@@ -1662,11 +1662,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const existingOrderKeys = new Set(allOrders.map((o) => orderIdentityKey(o)));
     let duplicateCount = 0;
 
+    // Normalise exactly like the DB insert below (default branch / date) so the
+    // duplicate check matches the unique index, and also dedupe inside the batch.
+    const todayIso = new Date().toISOString().split('T')[0];
+    const keyOf = (d: { branchName?: string; orderDate?: string; orderNumber: string }) =>
+      orderIdentityKey({
+        branchName: d.branchName || 'الرئيسي',
+        orderDate: d.orderDate || todayIso,
+        orderNumber: d.orderNumber,
+      });
+    const seenInBatch = new Set<string>();
     const validDrafts = drafts.filter((draft) => {
-      if (existingOrderKeys.has(orderIdentityKey(draft))) {
+      const k = keyOf(draft);
+      if (existingOrderKeys.has(k) || seenInBatch.has(k)) {
         duplicateCount++;
         return false;
       }
+      seenInBatch.add(k);
       return true;
     });
 
