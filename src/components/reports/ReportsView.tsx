@@ -15,12 +15,13 @@ import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllP
 import { ZeroState } from '../common/ZeroState';
 import { formatProblemType } from '../../services/problemLabels';
 import { DailyReport } from './DailyReport';
+import { BranchIssuesReport } from './BranchIssuesReport';
 import { MonthlyAgentComparison, WeeklyReport } from './PerformanceReports';
 import { printStructuredReport } from '../../services/reportPdf';
 
 export const ReportsView: React.FC = () => {
   const { allOrders, voidOrders, problems, customerCalls, users, exportCsvReport } = useApp();
-  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
+  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'branch_issues' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
 
   const validOrders = allOrders.filter((o) => !o.isVoid);
 
@@ -101,6 +102,7 @@ export const ReportsView: React.FC = () => {
 
   const reportTitles: Record<typeof activeReportTab, string> = {
     daily: 'التقرير اليومي للموظفين',
+    branch_issues: 'مشاكل الفروع وتعليقات خدمة العملاء',
     weekly: 'الإحصائيات الأسبوعية',
     comparison: 'مقارنة الموظفين بالشهر السابق',
     calls: 'تقرير المكالمات والتواصل',
@@ -253,7 +255,7 @@ export const ReportsView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-2 self-start md:self-auto">
-            {activeReportTab !== 'daily' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
+            {activeReportTab !== 'daily' && activeReportTab !== 'branch_issues' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
               <>
                 <button type="button" onClick={exportCurrentPdf} className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-red-700">
                   <DownloadIcon size={15} /><span>PDF التقرير الحالي</span>
@@ -281,6 +283,7 @@ export const ReportsView: React.FC = () => {
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-slate-100">
           {[
             { id: 'daily', label: 'التقرير اليومي للموظفين' },
+            { id: 'branch_issues', label: 'مشاكل الفروع وتعليقات خدمة العملاء' },
             { id: 'weekly', label: 'الإحصائيات الأسبوعية' },
             { id: 'comparison', label: 'مقارنة الموظفين بالشهر السابق' },
             { id: 'calls', label: 'تقرير المكالمات والتواصل' },
@@ -312,6 +315,8 @@ export const ReportsView: React.FC = () => {
           <DailyReport />
         </div>
       )}
+
+      {activeReportTab === 'branch_issues' && <BranchIssuesReport />}
 
       {activeReportTab === 'weekly' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
@@ -377,7 +382,7 @@ export const ReportsView: React.FC = () => {
                           : 'معاودة الاتصال'}
                       </span>
                     </td>
-                    <td className="p-3 max-w-xs truncate text-slate-600">
+                    <td className="p-3 max-w-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-slate-600">
                       {call.notes || '-'}
                     </td>
                     <td className="p-3 font-mono text-slate-500">

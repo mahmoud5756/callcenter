@@ -8,19 +8,11 @@ const escapeHtml = (value: unknown) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 
-const printDocument = (title: string, body: string, orientation: 'portrait' | 'landscape' = 'portrait') => {
-  const printWindow = window.open('', '_blank', 'width=1100,height=800');
-  if (!printWindow) {
-    window.alert('اسمح بفتح النوافذ المنبثقة علشان تقدر تحفظ التقرير PDF.');
-    return;
-  }
-  printWindow.opener = null;
-
-  printWindow.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
+const buildHtml = (title: string, body: string, orientation: 'portrait' | 'landscape', autoPrint: boolean) => `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
     <style>
       @page { size: A4 ${orientation}; margin: 12mm; }
       * { box-sizing: border-box; }
-      body { font-family: Arial, Tahoma, sans-serif; color: #172033; margin: 0; font-size: 11px; }
+      body { font-family: Arial, Tahoma, sans-serif; color: #172033; margin: 0; font-size: 11px; background: #fff; }
       h1 { font-size: 22px; margin: 0 0 5px; color: #991b1b; }
       h2 { font-size: 14px; margin: 18px 0 8px; color: #334155; border-bottom: 2px solid #fecaca; padding-bottom: 5px; }
       .meta { color: #64748b; margin-bottom: 16px; }
@@ -40,8 +32,84 @@ const printDocument = (title: string, body: string, orientation: 'portrait' | 'l
       .footer { margin-top: 20px; color: #94a3b8; font-size: 9px; border-top: 1px solid #e2e8f0; padding-top: 7px; }
       @media print { .no-print { display: none; } tr { break-inside: avoid; } }
     </style></head><body>${body}<div class="footer">تم إنشاء التقرير من نظام خدمة العملاء — ${new Date().toLocaleString('ar-EG')}</div>
-    <script>window.onload = function(){ window.focus(); window.print(); };</script></body></html>`);
+    ${autoPrint ? '<script>window.onload = function(){ window.focus(); window.print(); };</script>' : ''}</body></html>`;
+
+const printDocument = (title: string, body: string, orientation: 'portrait' | 'landscape' = 'portrait') => {
+  const printWindow = window.open('', '_blank', 'width=1100,height=800');
+  if (!printWindow) {
+    window.alert('اسمح بفتح النوافذ المنبثقة علشان تقدر تحفظ التقرير PDF.');
+    return;
+  }
+  printWindow.opener = null;
+  printWindow.document.write(buildHtml(title, body, orientation, true));
   printWindow.document.close();
+};
+
+/**
+ * Renders the report body in a hidden iframe and saves it straight to a real .pdf file
+ * (no print dialog). The page is rasterised by the browser, so Arabic shaping / RTL is exact.
+ * Pages are cut only between rows/headings, never through a row.
+ */
+const downloadDocument = async (title: string, body: string, orientation: 'portrait' | 'landscape', filename: string) => {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')]);
+  const landscape = orientation === 'landscape';
+  const widthPx = landscape ? 1123 : 794;
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = `position:fixed;left:-20000px;top:0;width:${widthPx}px;height:1000px;border:0;`;
+  document.body.appendChild(iframe);
+  try {
+    await new Promise<void>((resolve) => { iframe.onload = () => resolve(); iframe.srcdoc = buildHtml(title, body, orientation, false); });
+    const doc = iframe.contentDocument!;
+    try { await (doc as any).fonts?.ready; } catch { /* ignore */ }
+    const fullHeight = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
+    iframe.style.height = `${fullHeight + 50}px`;
+
+    const margin = 8;
+    const pageW = landscape ? 297 : 210;
+    const pageH = landscape ? 210 : 297;
+    const usableW = pageW - margin * 2;
+    const usableH = pageH - margin * 2 - 6; // room for page number
+    const pageHpx = Math.floor((widthPx * usableH) / usableW);
+
+    const units = Array.from(doc.querySelectorAll('h1,.meta,.cards,h2,.section-note,thead,tbody tr,.warning,.footer')).map((el) => {
+      const r = (el as HTMLElement).getBoundingClientRect();
+      const tag = el.tagName.toLowerCase();
+      return { top: r.top, bottom: r.bottom, heading: tag === 'h2' || tag === 'thead' || el.classList.contains('section-note') };
+    }).sort((a, b) => a.top - b.top);
+    const totalHeight = Math.ceil(Math.max(fullHeight, ...units.map((u) => u.bottom)));
+
+    const breaks: number[] = [0];
+    let y0 = 0;
+    let i = 0;
+    while (i < units.length) {
+      const u = units[i];
+      if (u.bottom - y0 <= pageHpx) { i++; continue; }
+      if (u.top - y0 < 1) { y0 += pageHpx; breaks.push(y0); continue; } // single block taller than a page
+      let j = i;
+      while (j > 0 && units[j - 1].heading && units[j - 1].top > y0 + 1) j--; // keep headings with their table
+      y0 = units[j].top;
+      breaks.push(y0);
+    }
+
+    const pdf = new jsPDF({ orientation: landscape ? 'landscape' : 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const pages = breaks.map((top, index) => ({ top, bottom: Math.min(index + 1 < breaks.length ? breaks[index + 1] : totalHeight, top + pageHpx) })).filter((p) => p.bottom - p.top > 2);
+    for (let index = 0; index < pages.length; index++) {
+      const { top, bottom } = pages[index];
+      const height = bottom - top;
+      const canvas = await html2canvas(doc.body, {
+        scale: 1.6, backgroundColor: '#ffffff', x: 0, y: top, width: widthPx, height,
+        windowWidth: widthPx, windowHeight: totalHeight, scrollX: 0, scrollY: 0, logging: false,
+      });
+      if (index > 0) pdf.addPage();
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, usableW, (height * usableW) / widthPx, undefined, 'FAST');
+      pdf.setFontSize(8);
+      pdf.setTextColor(148, 163, 184);
+      pdf.text(`${index + 1} / ${pages.length}`, pageW / 2, pageH - 4, { align: 'center' });
+    }
+    pdf.save(filename);
+  } finally {
+    iframe.remove();
+  }
 };
 
 export interface StructuredPdfSection {
@@ -59,8 +127,7 @@ export interface StructuredPdfReport {
   orientation?: 'portrait' | 'landscape';
 }
 
-/** Shared printer for report tabs and the all-reports bundle. */
-export const printStructuredReport = ({ title, subtitle, metrics = [], sections, orientation = 'landscape' }: StructuredPdfReport) => {
+const buildStructuredBody = ({ title, subtitle, metrics = [], sections }: StructuredPdfReport) => {
   const cards = metrics.length
     ? `<div class="cards">${metrics.map((item) => `<div class="card"><div class="label">${escapeHtml(item.label)}</div><div class="value">${escapeHtml(item.value)}</div></div>`).join('')}</div>`
     : '';
@@ -70,8 +137,16 @@ export const printStructuredReport = ({ title, subtitle, metrics = [], sections,
       : '';
     return `<section><h2>${escapeHtml(section.title)}</h2>${section.note ? `<div class="section-note">${escapeHtml(section.note)}</div>` : ''}${table}</section>`;
   }).join('');
-  printDocument(title, `<h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="meta">${escapeHtml(subtitle)}</div>` : ''}${cards}${content}`, orientation);
+  return `<h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="meta">${escapeHtml(subtitle)}</div>` : ''}${cards}${content}`;
 };
+
+/** Shared printer for report tabs and the all-reports bundle. */
+export const printStructuredReport = (report: StructuredPdfReport) =>
+  printDocument(report.title, buildStructuredBody(report), report.orientation || 'landscape');
+
+/** Same report, saved directly as a .pdf file (no print dialog). */
+export const downloadStructuredReport = (report: StructuredPdfReport, filename: string) =>
+  downloadDocument(report.title, buildStructuredBody(report), report.orientation || 'landscape', filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
 
 export interface DailyPdfRow { agentId: string; agentName: string; calls: number; tamam: number; problems: number; noAnswer: number; unavailable: number; callbacks: number; newOrders: number; backlog: number; remaining: number; activeCalls: number; }
 export interface DailyPdfSnapshot {
