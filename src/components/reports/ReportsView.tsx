@@ -11,17 +11,20 @@ import {
   AlertTriangleIcon,
   ClockIcon,
 } from '../icons/SvgIcons';
-import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllProblemsCsv, exportDualSourceCsv, exportCustomerProblemsCsv, buildGroups, SOURCE_LABEL, STATUS_LABEL, noDetails } from './ProblemReports';
+import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllProblemsCsv, exportDualSourceCsv, exportCustomerProblemsCsv, exportBranchStatsCsv, buildGroups, SOURCE_LABEL, STATUS_LABEL, noDetails } from './ProblemReports';
 import { ZeroState } from '../common/ZeroState';
 import { formatProblemType } from '../../services/problemLabels';
 import { DailyReport } from './DailyReport';
 import { BranchIssuesReport } from './BranchIssuesReport';
 import { MonthlyAgentComparison, WeeklyReport } from './PerformanceReports';
 import { printStructuredReport } from '../../services/reportPdf';
+import { ALL_BRANCHES, buildCustomerProblemsPdf } from '../../services/customerBranchReport';
 
 export const ReportsView: React.FC = () => {
   const { allOrders, voidOrders, problems, customerCalls, users, exportCsvReport } = useApp();
   const [activeReportTab, setActiveReportTab] = useState<'daily' | 'branch_issues' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
+
+  const [customersBranch, setCustomersBranch] = useState<string>(ALL_BRANCHES);
 
   const validOrders = allOrders.filter((o) => !o.isVoid);
 
@@ -137,21 +140,20 @@ export const ReportsView: React.FC = () => {
       printStructuredReport({ title: reportTitles.agents, subtitle, sections: [{ title: 'إنتاجية الموظفين', headers: ['الموظف', 'إجمالي المكالمات', 'تمام', 'مشاكل', 'نسبة الرضا', 'متوسط مدة المكالمة (ث)'], rows: agentStats.map(({ agent, totalCalls, tamamCount, problemCount, satisfactionRate, avgDuration }) => [agent.name, totalCalls, tamamCount, problemCount, `${satisfactionRate}%`, avgDuration]) }] });
     } else if (activeReportTab === 'branches') {
       printStructuredReport({ title: reportTitles.branches, subtitle, sections: [{ title: 'جودة الفروع', headers: ['الفرع', 'إجمالي الطلبات', 'الطلبات الملغية', 'معدل الإلغاء', 'المشاكل', 'معدل المشاكل', 'طلبات راضية'], rows: branchStats.map((branch) => [branch.branchName, branch.total, branch.voids, `${branch.voidRate}%`, branch.problems, `${branch.problemRate}%`, branch.tamam]) }] });
+    } else if (activeReportTab === 'customers') {
+      printStructuredReport({ ...buildCustomerProblemsPdf(problems, customersBranch, subtitle), orientation: 'landscape' });
     } else if (activeReportTab === 'voids') {
       const replacements = allOrders.filter((order) => order.replacementForOrderId);
       printStructuredReport({ title: reportTitles.voids, subtitle, metrics: [{ label: 'الطلبات الملغية', value: voidOrders.length }, { label: 'طلبات بديلة', value: replacements.length }, { label: 'معدل الاسترجاع', value: `${voidOrders.length ? Math.round(replacements.length / voidOrders.length * 100) : 0}%` }], sections: [{ title: 'تفاصيل الطلبات الملغية', headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: voidOrders.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) }, { title: 'الطلبات البديلة', headers: ['التاريخ', 'الأوردر البديل', 'الأوردر الملغي', 'العميل', 'الفرع', 'القيمة'], rows: replacements.map((order) => [order.orderDate, order.orderNumber, order.replacementForOrderNumber || order.replacementForOrderId || '-', order.customerName, order.branchName, order.totalAmount]) }] });
     } else {
       const groups = buildGroups(problems);
       const selectedGroups = activeReportTab === 'dual' ? groups.filter((group) => group.restaurant > 0 && group.callCenter > 0) : groups;
-      const selectedProblems = activeReportTab === 'dual' ? selectedGroups.flatMap((group) => group.items) : problems;
-      const title = reportTitles[activeReportTab];
       const groupedRows = selectedGroups.flatMap((group) => group.items.map((problem) => [group.name, group.phone, group.items.length, group.restaurant, group.callCenter, ...issueRows([problem])[0]]));
-      printStructuredReport({ title, subtitle, metrics: activeReportTab === 'customers' ? [{ label: 'العملاء أصحاب مشكلات', value: selectedGroups.length }, { label: 'إجمالي سجلات المشاكل', value: selectedProblems.length }] : undefined, sections: [{
-        title: activeReportTab === 'customers' ? 'المشاكل مجمعة حسب العميل' : activeReportTab === 'dual' ? 'سجلات العملاء المتأثرين من المطعم والكول سنتر' : 'سجل المشاكل',
-        headers: activeReportTab === 'customers' ? ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر', 'التاريخ', 'الأوردر', 'اسم العميل في السجل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة']
-          : activeReportTab === 'dual' ? ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر', 'التاريخ', 'الأوردر', 'اسم العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة']
+      printStructuredReport({ title: reportTitles[activeReportTab], subtitle, sections: [{
+        title: activeReportTab === 'dual' ? 'سجلات العملاء المتأثرين من المطعم والكول سنتر' : 'سجل المشاكل',
+        headers: activeReportTab === 'dual' ? ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر', 'التاريخ', 'الأوردر', 'اسم العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة']
           : ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة'],
-        rows: activeReportTab === 'customers' || activeReportTab === 'dual' ? groupedRows : issueRows(problems),
+        rows: activeReportTab === 'dual' ? groupedRows : issueRows(problems),
       }] });
     }
   };
@@ -262,7 +264,7 @@ export const ReportsView: React.FC = () => {
                 </button>
                 <button
                   onClick={() =>
-                    activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems)
+                    activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems, customersBranch)
                     : activeReportTab === 'all_problems' ? exportAllProblemsCsv(problems)
                     : activeReportTab === 'dual' ? exportDualSourceCsv(problems)
                     : exportCsvReport(activeReportTab === 'calls' ? 'calls' : activeReportTab === 'problems' ? 'problems' : activeReportTab === 'voids' ? 'voids' : 'orders')
@@ -271,6 +273,11 @@ export const ReportsView: React.FC = () => {
                 >
                   <DownloadIcon size={15} /><span>Excel / CSV</span>
                 </button>
+                {activeReportTab === 'customers' && (
+                  <button type="button" onClick={() => exportBranchStatsCsv(problems)} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50">
+                    <DownloadIcon size={15} /><span>إحصائيات الفروع CSV</span>
+                  </button>
+                )}
               </>
             )}
             <button type="button" onClick={exportComprehensivePdf} className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-slate-700">
@@ -548,7 +555,7 @@ export const ReportsView: React.FC = () => {
         </div>
       )}
       {activeReportTab === 'all_problems' && <AllProblemsReport problems={problems} />}
-      {activeReportTab === 'customers' && <CustomerProblemsReport problems={problems} />}
+      {activeReportTab === 'customers' && <CustomerProblemsReport problems={problems} branch={customersBranch} onBranchChange={setCustomersBranch} />}
       {activeReportTab === 'dual' && <DualSourceReport problems={problems} />}
     </div>
   );
