@@ -11,11 +11,12 @@ import {
   AlertTriangleIcon,
   ClockIcon,
 } from '../icons/SvgIcons';
-import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllProblemsCsv, exportDualSourceCsv, exportCustomerProblemsCsv } from './ProblemReports';
+import { AllProblemsReport, DualSourceReport, CustomerProblemsReport, exportAllProblemsCsv, exportDualSourceCsv, exportCustomerProblemsCsv, buildGroups, SOURCE_LABEL, STATUS_LABEL, noDetails } from './ProblemReports';
 import { ZeroState } from '../common/ZeroState';
 import { formatProblemType } from '../../services/problemLabels';
 import { DailyReport } from './DailyReport';
 import { MonthlyAgentComparison, WeeklyReport } from './PerformanceReports';
+import { printStructuredReport } from '../../services/reportPdf';
 
 export const ReportsView: React.FC = () => {
   const { allOrders, voidOrders, problems, customerCalls, users, exportCsvReport } = useApp();
@@ -98,6 +99,141 @@ export const ReportsView: React.FC = () => {
       .sort((a, b) => b.count - a.count);
   }, [problems]);
 
+  const reportTitles: Record<typeof activeReportTab, string> = {
+    daily: 'التقرير اليومي للموظفين',
+    weekly: 'الإحصائيات الأسبوعية',
+    comparison: 'مقارنة الموظفين بالشهر السابق',
+    calls: 'تقرير المكالمات والتواصل',
+    problems: 'أنواع المشاكل الأكثر تكراراً',
+    agents: 'إنتاجية وجودة موظفي الكول سنتر',
+    branches: 'تحليل جودة الفروع ومعدل الإلغاء',
+    voids: 'الأوردرات الملغية واسترجاع العملاء',
+    all_problems: 'سجل كل المشاكل بالتفصيل',
+    dual: 'عملاء مشاكلهم من المطعم والكول سنتر',
+    customers: 'تقرير مشاكل كل عميل',
+  };
+
+  const issueRows = (items: typeof problems) => items.map((problem) => [
+    new Date(problem.createdAt).toLocaleString('ar-EG'), problem.orderNumber, problem.customerName,
+    problem.customerPhone, problem.branchName, SOURCE_LABEL[problem.source] || problem.source,
+    formatProblemType(problem.type), noDetails(problem.details) || 'بدون تفاصيل',
+    STATUS_LABEL[problem.status] || problem.status, problem.resolutionNotes || '-',
+    problem.compensationDetails || problem.compensationType || '-', problem.reportedByUserName,
+  ]);
+
+  const exportCurrentPdf = () => {
+    const subtitle = `تاريخ الإنشاء: ${new Date().toLocaleString('ar-EG')} · المصدر: بيانات التقارير المحمّلة في النظام`;
+    if (activeReportTab === 'calls') {
+      printStructuredReport({ title: reportTitles.calls, subtitle, sections: [{
+        title: `سجل المكالمات (${customerCalls.length})`,
+        headers: ['التوقيت', 'الأوردر', 'العميل', 'الهاتف', 'الموظف', 'النتيجة', 'المدة (ث)', 'ملاحظات'],
+        rows: customerCalls.map((call) => [new Date(call.createdAt).toLocaleString('ar-EG'), call.orderNumber, call.customerName, call.customerPhone, call.userName, call.callResult === 'tamam' ? 'تمام' : call.callResult === 'problem' ? 'مشكلة' : call.callResult === 'no_answer' ? 'لم يرد' : call.callResult === 'unavailable' ? 'غير متاح' : 'معاودة الاتصال', call.callDurationSeconds || 0, call.notes || '-']),
+      }] });
+    } else if (activeReportTab === 'problems') {
+      printStructuredReport({ title: reportTitles.problems, subtitle, sections: [{ title: 'ترتيب أنواع المشاكل', headers: ['الترتيب', 'المصدر', 'نوع المشكلة', 'العدد', 'النسبة'], rows: problemTypeStats.map((item, index) => [index + 1, item.source === 'call_center' ? 'كول سنتر' : 'مطعم / فرع', formatProblemType(item.type), item.count, `${item.percentage}%`]) }] });
+    } else if (activeReportTab === 'agents') {
+      printStructuredReport({ title: reportTitles.agents, subtitle, sections: [{ title: 'إنتاجية الموظفين', headers: ['الموظف', 'إجمالي المكالمات', 'تمام', 'مشاكل', 'نسبة الرضا', 'متوسط مدة المكالمة (ث)'], rows: agentStats.map(({ agent, totalCalls, tamamCount, problemCount, satisfactionRate, avgDuration }) => [agent.name, totalCalls, tamamCount, problemCount, `${satisfactionRate}%`, avgDuration]) }] });
+    } else if (activeReportTab === 'branches') {
+      printStructuredReport({ title: reportTitles.branches, subtitle, sections: [{ title: 'جودة الفروع', headers: ['الفرع', 'إجمالي الطلبات', 'الطلبات الملغية', 'معدل الإلغاء', 'المشاكل', 'معدل المشاكل', 'طلبات راضية'], rows: branchStats.map((branch) => [branch.branchName, branch.total, branch.voids, `${branch.voidRate}%`, branch.problems, `${branch.problemRate}%`, branch.tamam]) }] });
+    } else if (activeReportTab === 'voids') {
+      const replacements = allOrders.filter((order) => order.replacementForOrderId);
+      printStructuredReport({ title: reportTitles.voids, subtitle, metrics: [{ label: 'الطلبات الملغية', value: voidOrders.length }, { label: 'طلبات بديلة', value: replacements.length }, { label: 'معدل الاسترجاع', value: `${voidOrders.length ? Math.round(replacements.length / voidOrders.length * 100) : 0}%` }], sections: [{ title: 'تفاصيل الطلبات الملغية', headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: voidOrders.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) }, { title: 'الطلبات البديلة', headers: ['التاريخ', 'الأوردر البديل', 'الأوردر الملغي', 'العميل', 'الفرع', 'القيمة'], rows: replacements.map((order) => [order.orderDate, order.orderNumber, order.replacementForOrderNumber || order.replacementForOrderId || '-', order.customerName, order.branchName, order.totalAmount]) }] });
+    } else {
+      const groups = buildGroups(problems);
+      const selectedGroups = activeReportTab === 'dual' ? groups.filter((group) => group.restaurant > 0 && group.callCenter > 0) : groups;
+      const selectedProblems = activeReportTab === 'dual' ? selectedGroups.flatMap((group) => group.items) : problems;
+      const title = reportTitles[activeReportTab];
+      const groupedRows = selectedGroups.flatMap((group) => group.items.map((problem) => [group.name, group.phone, group.items.length, group.restaurant, group.callCenter, ...issueRows([problem])[0]]));
+      printStructuredReport({ title, subtitle, metrics: activeReportTab === 'customers' ? [{ label: 'العملاء أصحاب مشكلات', value: selectedGroups.length }, { label: 'إجمالي سجلات المشاكل', value: selectedProblems.length }] : undefined, sections: [{
+        title: activeReportTab === 'customers' ? 'المشاكل مجمعة حسب العميل' : activeReportTab === 'dual' ? 'سجلات العملاء المتأثرين من المطعم والكول سنتر' : 'سجل المشاكل',
+        headers: activeReportTab === 'customers' ? ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر', 'التاريخ', 'الأوردر', 'اسم العميل في السجل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة']
+          : activeReportTab === 'dual' ? ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر', 'التاريخ', 'الأوردر', 'اسم العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة']
+          : ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة'],
+        rows: activeReportTab === 'customers' || activeReportTab === 'dual' ? groupedRows : issueRows(problems),
+      }] });
+    }
+  };
+
+  const exportComprehensivePdf = () => {
+    const validSales = validOrders.reduce((sum, order) => sum + order.totalAmount, 0);
+    const replacements = allOrders.filter((order) => order.replacementForOrderId);
+    const currentDate = new Date();
+    const dateIso = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
+    const todayCalls = customerCalls.filter((call) => {
+      const date = new Date(call.createdAt);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` === dateIso;
+    });
+    const weekStartDate = new Date(currentDate);
+    weekStartDate.setDate(weekStartDate.getDate() - 6);
+    const weekStartIso = `${weekStartDate.getFullYear()}-${String(weekStartDate.getMonth() + 1).padStart(2, '0')}-${String(weekStartDate.getDate()).padStart(2, '0')}`;
+    const monthKey = dateIso.slice(0, 7);
+    const previousMonthDate = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1);
+    const previousMonthKey = `${previousMonthDate.getFullYear()}-${String(previousMonthDate.getMonth() + 1).padStart(2, '0')}`;
+    const callDate = (call: typeof customerCalls[number]) => {
+      const date = new Date(call.createdAt);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const dailyEmployeeRows = users.filter((user) => user.role === 'customer_service').map((user) => {
+      const calls = todayCalls.filter((call) => call.userId === user.id);
+      return [user.name, calls.length, calls.filter((call) => call.callResult === 'tamam').length,
+        calls.filter((call) => call.callResult === 'problem').length,
+        calls.filter((call) => call.callResult === 'no_answer').length,
+        calls.filter((call) => call.callResult === 'unavailable').length,
+        calls.filter((call) => call.callResult === 'callback_requested').length];
+    });
+    const weeklyEmployeeRows = users.filter((user) => user.role === 'customer_service').map((user) => {
+      const calls = customerCalls.filter((call) => call.userId === user.id && callDate(call) >= weekStartIso && callDate(call) <= dateIso);
+      const seconds = calls.reduce((sum, call) => sum + (call.callDurationSeconds || 0), 0);
+      const remaining = validOrders.filter((order) => order.assignedToUserId === user.id && order.orderDate <= dateIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status)).length;
+      return [user.name, calls.length, calls.filter((call) => call.callResult === 'tamam').length,
+        calls.filter((call) => call.callResult === 'problem').length,
+        calls.filter((call) => call.callResult === 'no_answer' || call.callResult === 'unavailable').length,
+        calls.length ? Math.round(seconds / calls.length) : 0, remaining];
+    });
+    const monthEmployeeRows = users.filter((user) => user.role === 'customer_service').map((user) => {
+      const current = customerCalls.filter((call) => call.userId === user.id && callDate(call).slice(0, 7) === monthKey);
+      const previous = customerCalls.filter((call) => call.userId === user.id && callDate(call).slice(0, 7) === previousMonthKey);
+      const change = previous.length ? Math.round((current.length - previous.length) / previous.length * 100) : current.length ? 100 : 0;
+      return [user.name, current.length, previous.length, `${change}%`, current.filter((call) => call.callResult === 'tamam').length,
+        current.filter((call) => call.callResult === 'problem').length];
+    });
+    const issueGroups = buildGroups(problems);
+    const dualGroups = issueGroups.filter((group) => group.restaurant > 0 && group.callCenter > 0);
+    const callLabel = (result: string) => result === 'tamam' ? 'تمام' : result === 'problem' ? 'مشكلة' : result === 'no_answer' ? 'لم يرد' : result === 'unavailable' ? 'غير متاح' : 'معاودة الاتصال';
+    const statusCounts = ['tamam', 'problem', 'no_answer', 'unavailable', 'callback_requested'].map((result) => [callLabel(result), customerCalls.filter((call) => call.callResult === result).length]);
+    const openCount = validOrders.filter((order) => ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status)).length;
+    const periodOrders = allOrders.map((order) => order.orderDate).filter(Boolean).sort();
+    const subtitle = `تاريخ إعداد التقرير: ${dateIso} · يغطي بيانات النظام المتاحة؛ نطاق الطلبات من ${periodOrders[0] || '—'} إلى ${periodOrders[periodOrders.length - 1] || '—'}`;
+    printStructuredReport({
+      title: 'التقرير الشامل لمركز خدمة العملاء', subtitle,
+      metrics: [
+        { label: 'إجمالي الأوردرات المحملة', value: allOrders.length },
+        { label: 'طلبات صحيحة', value: validOrders.length },
+        { label: 'إجمالي المبيعات', value: `${validSales.toLocaleString('ar-EG')} ج.م` },
+        { label: 'سجل المكالمات', value: customerCalls.length },
+        { label: 'مكالمات اليوم', value: todayCalls.length },
+        { label: 'المشاكل المسجلة', value: problems.length },
+        { label: 'طلبات مفتوحة للمتابعة', value: openCount },
+        { label: 'طلبات ملغية / بدائل', value: `${voidOrders.length} / ${replacements.length}` },
+      ],
+      sections: [
+        { title: `ملخص اليوم (${dateIso})`, headers: ['الموظف', 'محاولات', 'تمام', 'مشاكل', 'لم يرد', 'غير متاح', 'معاودة اتصال'], rows: dailyEmployeeRows },
+        { title: `ملخص آخر 7 أيام (${weekStartIso} إلى ${dateIso})`, headers: ['الموظف', 'محاولات', 'تمام', 'مشاكل', 'لم يرد / غير متاح', 'متوسط المدة (ث)', 'متبقي حالياً'], rows: weeklyEmployeeRows },
+        { title: `مقارنة الموظفين (${monthKey} مقابل ${previousMonthKey})`, headers: ['الموظف', 'مكالمات الشهر الحالي', 'مكالمات الشهر السابق', 'التغير %', 'تمام الحالي', 'مشاكل الحالي'], rows: monthEmployeeRows },
+        { title: 'ملخص نتائج التواصل', headers: ['النتيجة', 'العدد'], rows: statusCounts },
+        { title: 'إنتاجية الموظفين', headers: ['الموظف', 'المكالمات', 'تمام', 'مشاكل', 'نسبة الرضا', 'متوسط المدة (ث)'], rows: agentStats.map(({ agent, totalCalls, tamamCount, problemCount, satisfactionRate, avgDuration }) => [agent.name, totalCalls, tamamCount, problemCount, `${satisfactionRate}%`, avgDuration]) },
+        { title: 'تحليل جودة الفروع', headers: ['الفرع', 'الطلبات', 'الملغية', 'معدل الإلغاء', 'المشاكل', 'معدل المشاكل', 'تمام'], rows: branchStats.map((branch) => [branch.branchName, branch.total, branch.voids, `${branch.voidRate}%`, branch.problems, `${branch.problemRate}%`, branch.tamam]) },
+        { title: 'أنواع المشاكل الأكثر تكراراً', headers: ['الترتيب', 'المصدر', 'نوع المشكلة', 'العدد', 'النسبة'], rows: problemTypeStats.map((item, index) => [index + 1, item.source === 'call_center' ? 'كول سنتر' : 'مطعم / فرع', formatProblemType(item.type), item.count, `${item.percentage}%`]) },
+        { title: 'ملخص المشاكل مجمعة حسب العميل', headers: ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر'], rows: issueGroups.map((group) => [group.name, group.phone, group.items.length, group.restaurant, group.callCenter]) },
+        { title: 'العملاء أصحاب المشاكل من أكثر من جهة', headers: ['العميل', 'الهاتف', 'مشاكل المطعم', 'مشاكل الكول سنتر', 'إجمالي المشاكل'], rows: dualGroups.map((group) => [group.name, group.phone, group.restaurant, group.callCenter, group.items.length]) },
+        { title: `تفاصيل سجل المشاكل (${problems.length})`, headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة'], rows: issueRows(problems) },
+        { title: `الأوردرات الملغية (${voidOrders.length})`, headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: voidOrders.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) },
+        { title: `الطلبات البديلة (${replacements.length})`, headers: ['التاريخ', 'الأوردر البديل', 'الأوردر الملغي', 'العميل', 'الفرع', 'القيمة'], rows: replacements.map((order) => [order.orderDate, order.orderNumber, order.replacementForOrderNumber || order.replacementForOrderId || '-', order.customerName, order.branchName, order.totalAmount]) },
+        { title: `سجل المكالمات (${customerCalls.length})`, headers: ['التوقيت', 'الأوردر', 'العميل', 'الهاتف', 'الموظف', 'النتيجة', 'المدة (ث)', 'ملاحظات'], rows: customerCalls.map((call) => [new Date(call.createdAt).toLocaleString('ar-EG'), call.orderNumber, call.customerName, call.customerPhone, call.userName, callLabel(call.callResult), call.callDurationSeconds || 0, call.notes || '-']) },
+      ],
+    });
+  };
+
   if (allOrders.length === 0) {
     return <ZeroState title="لا توجد بيانات حتى الآن. ابدأ برفع ملف العملاء" />;
   }
@@ -116,28 +252,29 @@ export const ReportsView: React.FC = () => {
             </p>
           </div>
 
-          {activeReportTab !== 'daily' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
-            <button
-              onClick={() =>
-                activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems)
-                : activeReportTab === 'all_problems' ? exportAllProblemsCsv(problems)
-                : activeReportTab === 'dual' ? exportDualSourceCsv(problems)
-                : exportCsvReport(
-                  activeReportTab === 'calls'
-                    ? 'calls'
-                    : activeReportTab === 'problems'
-                    ? 'problems'
-                    : activeReportTab === 'voids'
-                    ? 'voids'
-                    : 'orders'
-                )
-              }
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95 cursor-pointer self-start md:self-auto"
-            >
-              <DownloadIcon size={16} />
-              <span>تصدير التقرير الحالي Excel / CSV</span>
+          <div className="flex flex-wrap gap-2 self-start md:self-auto">
+            {activeReportTab !== 'daily' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
+              <>
+                <button type="button" onClick={exportCurrentPdf} className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-red-700">
+                  <DownloadIcon size={15} /><span>PDF التقرير الحالي</span>
+                </button>
+                <button
+                  onClick={() =>
+                    activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems)
+                    : activeReportTab === 'all_problems' ? exportAllProblemsCsv(problems)
+                    : activeReportTab === 'dual' ? exportDualSourceCsv(problems)
+                    : exportCsvReport(activeReportTab === 'calls' ? 'calls' : activeReportTab === 'problems' ? 'problems' : activeReportTab === 'voids' ? 'voids' : 'orders')
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <DownloadIcon size={15} /><span>Excel / CSV</span>
+                </button>
+              </>
+            )}
+            <button type="button" onClick={exportComprehensivePdf} className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-slate-700">
+              <DownloadIcon size={15} /><span>PDF شامل</span>
             </button>
-          )}
+          </div>
         </div>
 
         {/* Report Tabs */}

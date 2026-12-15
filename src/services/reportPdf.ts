@@ -33,11 +33,44 @@ const printDocument = (title: string, body: string, orientation: 'portrait' | 'l
       th, td { border: 1px solid #cbd5e1; padding: 6px 7px; text-align: right; }
       .muted { color: #64748b; }
       .warning { background: #fffbeb; border: 1px solid #fcd34d; padding: 9px; border-radius: 7px; }
+      .section-note { color: #64748b; font-size: 10px; margin: -2px 0 8px; }
+      td { vertical-align: top; overflow-wrap: anywhere; }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; }
       .footer { margin-top: 20px; color: #94a3b8; font-size: 9px; border-top: 1px solid #e2e8f0; padding-top: 7px; }
       @media print { .no-print { display: none; } tr { break-inside: avoid; } }
     </style></head><body>${body}<div class="footer">تم إنشاء التقرير من نظام خدمة العملاء — ${new Date().toLocaleString('ar-EG')}</div>
     <script>window.onload = function(){ window.focus(); window.print(); };</script></body></html>`);
   printWindow.document.close();
+};
+
+export interface StructuredPdfSection {
+  title: string;
+  headers?: string[];
+  rows?: Array<Array<string | number>>;
+  note?: string;
+}
+
+export interface StructuredPdfReport {
+  title: string;
+  subtitle?: string;
+  metrics?: Array<{ label: string; value: string | number }>;
+  sections: StructuredPdfSection[];
+  orientation?: 'portrait' | 'landscape';
+}
+
+/** Shared printer for report tabs and the all-reports bundle. */
+export const printStructuredReport = ({ title, subtitle, metrics = [], sections, orientation = 'landscape' }: StructuredPdfReport) => {
+  const cards = metrics.length
+    ? `<div class="cards">${metrics.map((item) => `<div class="card"><div class="label">${escapeHtml(item.label)}</div><div class="value">${escapeHtml(item.value)}</div></div>`).join('')}</div>`
+    : '';
+  const content = sections.map((section) => {
+    const table = section.headers?.length
+      ? `<table><thead><tr>${section.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${(section.rows || []).map((row) => `<tr>${section.headers!.map((_, index) => `<td>${escapeHtml(row[index] ?? '')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${section.headers.length}">لا توجد بيانات</td></tr>`}</tbody></table>`
+      : '';
+    return `<section><h2>${escapeHtml(section.title)}</h2>${section.note ? `<div class="section-note">${escapeHtml(section.note)}</div>` : ''}${table}</section>`;
+  }).join('');
+  printDocument(title, `<h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="meta">${escapeHtml(subtitle)}</div>` : ''}${cards}${content}`, orientation);
 };
 
 export interface DailyPdfRow { agentId: string; agentName: string; calls: number; tamam: number; problems: number; noAnswer: number; unavailable: number; callbacks: number; newOrders: number; backlog: number; remaining: number; activeCalls: number; }
