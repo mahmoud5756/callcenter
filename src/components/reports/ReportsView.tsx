@@ -16,13 +16,14 @@ import { ZeroState } from '../common/ZeroState';
 import { formatProblemType } from '../../services/problemLabels';
 import { DailyReport } from './DailyReport';
 import { BranchIssuesReport } from './BranchIssuesReport';
+import { DevelopmentReport } from './DevelopmentReport';
 import { MonthlyAgentComparison, WeeklyReport } from './PerformanceReports';
 import { printStructuredReport } from '../../services/reportPdf';
 import { ALL_BRANCHES, buildCustomerProblemsPdf } from '../../services/customerBranchReport';
 
 export const ReportsView: React.FC = () => {
-  const { allOrders, voidOrders, problems, customerCalls, users, exportCsvReport } = useApp();
-  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'branch_issues' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
+  const { allOrders, voidOrders, problems, customerCalls, users, currentUser, exportCsvReport } = useApp();
+  const [activeReportTab, setActiveReportTab] = useState<'daily' | 'development' | 'branch_issues' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
 
   const [customersBranch, setCustomersBranch] = useState<string>(ALL_BRANCHES);
 
@@ -105,6 +106,7 @@ export const ReportsView: React.FC = () => {
 
   const reportTitles: Record<typeof activeReportTab, string> = {
     daily: 'التقرير اليومي للموظفين',
+    development: 'تقرير التطوير',
     branch_issues: 'مشاكل الفروع وتعليقات خدمة العملاء',
     weekly: 'الإحصائيات الأسبوعية',
     comparison: 'مقارنة الموظفين بالشهر السابق',
@@ -257,7 +259,7 @@ export const ReportsView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-2 self-start md:self-auto">
-            {activeReportTab !== 'daily' && activeReportTab !== 'branch_issues' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
+            {activeReportTab !== 'daily' && activeReportTab !== 'development' && activeReportTab !== 'branch_issues' && activeReportTab !== 'weekly' && activeReportTab !== 'comparison' && (
               <>
                 <button type="button" onClick={exportCurrentPdf} className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-red-700">
                   <DownloadIcon size={15} /><span>PDF التقرير الحالي</span>
@@ -290,6 +292,7 @@ export const ReportsView: React.FC = () => {
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-slate-100">
           {[
             { id: 'daily', label: 'التقرير اليومي للموظفين' },
+            { id: 'development', label: '🚀 تقرير التطوير' },
             { id: 'branch_issues', label: 'مشاكل الفروع وتعليقات خدمة العملاء' },
             { id: 'weekly', label: 'الإحصائيات الأسبوعية' },
             { id: 'comparison', label: 'مقارنة الموظفين بالشهر السابق' },
@@ -324,6 +327,7 @@ export const ReportsView: React.FC = () => {
       )}
 
       {activeReportTab === 'branch_issues' && <BranchIssuesReport />}
+      {activeReportTab === 'development' && <DevelopmentReport orders={allOrders} problems={problems} calls={customerCalls} users={users} currentUserName={currentUser?.name || ''} />}
 
       {activeReportTab === 'weekly' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">

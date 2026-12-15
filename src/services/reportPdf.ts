@@ -125,19 +125,27 @@ export interface StructuredPdfReport {
   metrics?: Array<{ label: string; value: string | number }>;
   sections: StructuredPdfSection[];
   orientation?: 'portrait' | 'landscape';
+  /** Adds a cover page before the report (print path only). */
+  cover?: { heading: string; lines: string[] };
+  /** Forces a new page after the section with this index (e.g. keeps the executive summary on one page). */
+  breakAfterSection?: number;
 }
 
-const buildStructuredBody = ({ title, subtitle, metrics = [], sections }: StructuredPdfReport) => {
+const buildStructuredBody = ({ title, subtitle, metrics = [], sections, cover, breakAfterSection }: StructuredPdfReport) => {
   const cards = metrics.length
     ? `<div class="cards">${metrics.map((item) => `<div class="card"><div class="label">${escapeHtml(item.label)}</div><div class="value">${escapeHtml(item.value)}</div></div>`).join('')}</div>`
     : '';
-  const content = sections.map((section) => {
+  const content = sections.map((section, sectionIndex) => {
     const table = section.headers?.length
       ? `<table><thead><tr>${section.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${(section.rows || []).map((row) => `<tr>${section.headers!.map((_, index) => `<td>${escapeHtml(row[index] ?? '')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${section.headers.length}">لا توجد بيانات</td></tr>`}</tbody></table>`
       : '';
-    return `<section><h2>${escapeHtml(section.title)}</h2>${section.note ? `<div class="section-note">${escapeHtml(section.note)}</div>` : ''}${table}</section>`;
+    const pageBreak = sectionIndex === breakAfterSection ? ' style="page-break-after:always;break-after:page"' : '';
+    return `<section${pageBreak}><h2>${escapeHtml(section.title)}</h2>${section.note ? `<div class="section-note">${escapeHtml(section.note)}</div>` : ''}${table}</section>`;
   }).join('');
-  return `<h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="meta">${escapeHtml(subtitle)}</div>` : ''}${cards}${content}`;
+  const coverHtml = cover
+    ? `<div style="page-break-after:always;break-after:page;min-height:165mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px"><div style="font-size:12px;color:#94a3b8;letter-spacing:1px">نظام خدمة العملاء</div><div style="font-size:38px;font-weight:800;color:#991b1b">${escapeHtml(cover.heading)}</div><div style="width:90px;height:4px;background:#dc2626;border-radius:4px"></div>${cover.lines.map((line) => `<div style="font-size:15px;color:#334155">${escapeHtml(line)}</div>`).join('')}</div>`
+    : '';
+  return `${coverHtml}<h1>${escapeHtml(title)}</h1>${subtitle ? `<div class="meta">${escapeHtml(subtitle)}</div>` : ''}${cards}${content}`;
 };
 
 /** Shared printer for report tabs and the all-reports bundle. */
