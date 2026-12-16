@@ -40,9 +40,11 @@ export const CustomersView: React.FC = () => {
       if (!map.has(key)) map.set(key, { key, name, phone, orders: [], calls: [], problems: [], restaurant: 0, callCenter: 0, totalSpent: 0, openProblems: 0, problemRate: 0, tags: [] });
       return map.get(key)!;
     };
-    allOrders.forEach((o) => { const c = get(o.customerPhone, o.customerName); c.orders.push(o); if (!o.isVoid) c.totalSpent += o.totalAmount; });
-    customerCalls.forEach((x) => get(x.customerPhone, x.customerName).calls.push(x));
-    problems.forEach((p) => get(p.customerPhone, p.customerName).problems.push(p));
+    // An order whose number was marked "not this customer's" must not show up on the card of whoever owns that number
+    const invalidOrderIds = new Set(allOrders.filter((o) => o.phoneInvalid).map((o) => o.id));
+    allOrders.forEach((o) => { if (o.phoneInvalid) return; const c = get(o.customerPhone, o.customerName); c.orders.push(o); if (!o.isVoid) c.totalSpent += o.totalAmount; });
+    customerCalls.forEach((x) => { if (!invalidOrderIds.has(x.orderId)) get(x.customerPhone, x.customerName).calls.push(x); });
+    problems.forEach((p) => { if (!p.customerPhoneInvalid) get(p.customerPhone, p.customerName).problems.push(p); });
     return Array.from(map.values()).map((c) => {
       c.openProblems = c.problems.filter((p) => !['resolved', 'closed', 'compensated', 'resolved_on_call'].includes(p.status)).length;
       c.restaurant = c.problems.filter((p) => p.source === 'restaurant').length;

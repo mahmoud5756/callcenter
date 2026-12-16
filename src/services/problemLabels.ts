@@ -23,6 +23,7 @@ export const formatProblemType = (type: string): string => {
     quantity_wrong: 'الكمية اتسجلت غلط',
     address_wrong: 'العنوان اتسجل غلط',
     phone_wrong: 'رقم الهاتف اتسجل غلط',
+    phone_stale: 'العميل له أكتر من رقم والرقم القديم ماتمسحش',
     note_missed: 'ملاحظة العميل لم تسجل',
     unavailable_confirmed: 'تم تأكيد صنف غير متاح',
     communication_issue: 'مشكلة في أسلوب التواصل',
@@ -47,7 +48,7 @@ export const RESTAURANT_PROBLEM_TYPE_IDS = [
 ] as const;
 
 export const CALL_CENTER_PROBLEM_TYPE_IDS = [
-  'order_wrong', 'item_wrong', 'quantity_wrong', 'address_wrong', 'phone_wrong',
+  'order_wrong', 'item_wrong', 'quantity_wrong', 'address_wrong', 'phone_wrong', 'phone_stale',
   'note_missed', 'unavailable_confirmed', 'communication_issue', 'other',
 ] as const;
 
@@ -72,6 +73,7 @@ export const CALL_CENTER_PROBLEM_OPTIONS: { id: string; label: string }[] = [
   { id: 'quantity_wrong', label: 'الكمية اتسجلت غلط' },
   { id: 'address_wrong', label: 'العنوان اتسجل غلط' },
   { id: 'phone_wrong', label: 'رقم الهاتف اتسجل غلط' },
+  { id: 'phone_stale', label: 'العميل له أكتر من رقم والرقم القديم ماتمسحش' },
   { id: 'note_missed', label: 'ملاحظة العميل لم يتم تسجيلها' },
   { id: 'unavailable_confirmed', label: 'تم تأكيد صنف غير متاح' },
   { id: 'communication_issue', label: 'مشكلة في أسلوب التواصل مع العميل' },
@@ -92,3 +94,18 @@ export const RESTAURANT_PROBLEM_OPTIONS: { id: string; label: string }[] = [
   { id: 'bill_issue', label: 'مشكلة في حساب الفاتورة والسعر' },
   { id: 'other', label: 'أخرى (اكتب التفاصيل)' },
 ];
+
+/**
+ * The two reasons behind "العميل يقول ماطلبتش":
+ *  - phone_wrong: the number was typed wrong (a recording mistake)
+ *  - phone_stale: the customer has several numbers and the old one was never removed (a data-upkeep neglect)
+ */
+export const PHONE_ERROR_REASONS: { id: 'phone_wrong' | 'phone_stale'; label: string; hint: string }[] = [
+  { id: 'phone_wrong', label: 'رقم الهاتف اتسجل غلط', hint: 'الموظف كتب الرقم غلط (تسجيل غلط)' },
+  { id: 'phone_stale', label: 'العميل له أكتر من رقم والرقم القديم ماتمسحش', hint: 'الرقم كان صح زمان لكن اتغيّر ومحدّثناش بياناته (إهمال في تحديث الأرقام)' },
+];
+
+/** Problem types that mean "the customer says he never ordered": the number belongs to somebody else. */
+export const DENIAL_PROBLEM_TYPES: ReadonlySet<string> = new Set(['phone_wrong', 'phone_stale']);
+export const isDenialProblem = (p: { source: string; type: string }): boolean =>
+  p.source === 'call_center' && DENIAL_PROBLEM_TYPES.has(p.type);

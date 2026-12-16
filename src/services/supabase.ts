@@ -13,6 +13,7 @@ import {
   CompensationType,
   CompensationStatus,
 } from '../types';
+import { isDenialProblem } from './problemLabels';
 
 // Read Supabase credentials directly from environment variables (.env / import.meta.env)
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string) || '';
@@ -313,7 +314,9 @@ export const transformOrderFromDb = (row: any, profilesMap: Map<string, string>)
 export const transformProblemFromDb = (
   row: any,
   profilesMap: Map<string, string>,
-  ordersMap: Map<string, Order>
+  ordersMap: Map<string, Order>,
+  /** order id -> cashier name snapshot (phone_corrections), for orders older than the loaded window */
+  takerFallback?: Map<string, string>
 ): Problem => {
   const relatedOrder = row.order_id ? ordersMap.get(row.order_id) : undefined;
   const isEscalated =
@@ -322,6 +325,8 @@ export const transformProblemFromDb = (
     ? mapCompensationStatusFromDb(row.compensation_status)
     : undefined;
 
+  const source = (row.source as ProblemSource) || 'restaurant';
+  const type = row.problem_type || 'other';
   return {
     id: row.id,
     callId: row.id,
@@ -330,8 +335,11 @@ export const transformProblemFromDb = (
     customerName: relatedOrder?.customerName || row.customer_name || '',
     customerPhone: relatedOrder?.customerPhone || row.customer_phone || '',
     branchName: relatedOrder?.branchName || row.branch_name || 'الرئيسي',
-    source: (row.source as ProblemSource) || 'restaurant',
-    type: row.problem_type || 'other',
+    source,
+    type,
+    takerName: relatedOrder?.takerName || (row.order_id && takerFallback?.get(row.order_id)) || undefined,
+    // "ماطلبتش" rows hold the number of somebody who never ordered, unless a correction replaced it
+    customerPhoneInvalid: isDenialProblem({ source, type }) && !relatedOrder?.phoneCorrected,
     details: row.custom_details || row.notes || 'بدون تفاصيل',
     status: mapProblemStatusFromDb(row.status, row.compensation_status),
     isEscalated,

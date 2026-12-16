@@ -109,6 +109,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
       orders.filter(
         (order) =>
           !failedAttemptsToday.has(order.id) &&
+          !order.phoneInvalid && // number was marked "not this customer's" (ماطلبتش) - never call it
           (scope === 'today'
             ? order.orderDate === todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
             : order.orderDate < todayIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status))

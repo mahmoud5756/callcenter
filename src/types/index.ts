@@ -61,6 +61,11 @@ export interface Order {
   totalAmount: number;
   subTotalAmount?: number;
   takerName?: string; // Cashier / POS order taker (NEVER customer name)
+  /** Set when a saved phone correction replaced the number the cashier typed (customerPhone is then the corrected one). */
+  originalPhone?: string;
+  phoneCorrected?: boolean;
+  /** The typed number was marked "not valid for this customer" and no correct number is known: never call it. */
+  phoneInvalid?: boolean;
   status: OrderStatus;
   isVoid: boolean; // SHORT VOID or VOID
   voidReason?: string;
@@ -128,6 +133,7 @@ export type CallCenterProblemType =
   | 'quantity_wrong'
   | 'address_wrong'
   | 'phone_wrong'
+  | 'phone_stale'
   | 'note_missed'
   | 'unavailable_confirmed'
   | 'communication_issue'
@@ -204,6 +210,10 @@ export interface Problem {
   source: ProblemSource;
   type: string;
   details: string;
+  /** Cashier who took the order (resolved from the order / phone correction snapshot). */
+  takerName?: string;
+  /** The phone on this row belongs to somebody who never ordered; keep it out of phone-keyed customer histories. */
+  customerPhoneInvalid?: boolean;
   status: ProblemStatus;
   isEscalated?: boolean;
   resolutionType?: 'resolved_on_call' | 'escalated_to_management';
@@ -230,6 +240,25 @@ export interface Problem {
   compensationExecutedByUserName?: string;
   compensationAppliedOrderNumber?: string;
   compensationExecutionNotes?: string;
+}
+
+export type PhoneErrorReason = 'phone_wrong' | 'phone_stale';
+
+/** A saved "customer says he never ordered" decision: wrong number -> (optional) correct number. */
+export interface PhoneCorrection {
+  id: string;
+  orderId?: string;
+  orderNumber?: string;
+  branchName?: string;
+  customerName: string;
+  /** normalized number that was typed by mistake (belongs to someone else) */
+  wrongPhone: string;
+  /** normalized number the real customer gave; empty when he did not mention one */
+  correctPhone?: string;
+  reason: PhoneErrorReason;
+  takerName?: string;
+  reportedByUserName?: string;
+  createdAt: string;
 }
 
 export interface ImportedFile {

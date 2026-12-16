@@ -25,6 +25,8 @@ import {
   CompensationType,
   CompensationStatus,
   Branch,
+  PhoneCorrection,
+  PhoneErrorReason,
 } from '../types';
 import {
   supabase,
@@ -42,9 +44,15 @@ import {
 import { dialNumber } from '../services/dial';
 import { ParsedOrderDraft, orderIdentityKey } from '../services/pdfParser';
 import {
+  applyPhoneCorrections,
+  transformPhoneCorrectionFromDb,
+} from '../services/phoneCorrections';
+import { isDenialProblem } from '../services/problemLabels';
+import {
   calculateOrderPriority,
   smartBalancedAssignment,
   detectBranchAnomalies,
+  normalizePhoneNumber,
 } from '../services/algorithms';
 
 // How many days of order history to keep loaded in memory. Covers today's
@@ -107,6 +115,7 @@ interface AppContextType {
   orders: Order[]; // Role-filtered orders for current view
   voidOrders: Order[];
   problems: Problem[];
+  phoneCorrections: PhoneCorrection[];
   customerCalls: CustomerCall[];
   callClicks: CallClick[];
   importedFiles: ImportedFile[];
@@ -180,6 +189,8 @@ interface AppContextType {
       compensationType?: CompensationType;
       compensationDetails?: string;
       compensationStatus?: CompensationStatus;
+      /** "العميل يقول ماطلبتش": fix the number on the customer card and mark the typed one as not his */
+      phoneCorrection?: { reason: PhoneErrorReason; correctPhone?: string };
     }
   ) => Promise<string | null | false>; // false indicates the call log could not be saved
 
@@ -237,7 +248,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [currentUser]);
   const [users, setUsers] = useState<User[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [allOrders, setAllOrders] = useState<Order[]>([]);
+  // rawOrders mirrors the database rows; allOrders is the same list with the saved phone corrections applied
+  const [rawOrders, setAllOrders] = useState<Order[]>([]);
+  const [phoneCorrections, setPhoneCorrections] = useState<PhoneCorrection[]>([]);
+  const allOrders = useMemo(() => applyPhoneCorrections(rawOrders, phoneCorrections), [rawOrders, phoneCorrections]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [customerCalls, setCustomerCalls] = useState<CustomerCall[]>([]);
   const [callClicks, setCallClicks] = useState<CallClick[]>([]);
@@ -371,8 +385,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       });
       setAllOrders(oList);
 
+      // Saved "ماطلبتش" corrections (table may not exist until db/phone_corrections.sql is run)
+      let correctionList: PhoneCorrection[] = [];
+      try {
+        const { data: corrData, error: corrErr } = await fetchAllRows(() =>
+          supabase.from('phone_corrections').select('*').order('created_at', { ascending: true }).order('id', { ascending: true })
+        );
+        if (corrErr) console.warn('Could not fetch phone_corrections (run db/phone_corrections.sql):', corrErr.message);
+        else correctionList = corrData.map((row) => transformPhoneCorrectionFromDb(row, pMap));
+      } catch (e) {
+        console.warn('Could not fetch phone_corrections:', e);
+      }
+      setPhoneCorrections((prev) => {
+        // keep corrections that were only applied in this session (table missing) so they are not lost on refresh
+        const unsaved = prev.filter((c) => c.id.startsWith('local-') && !correctionList.some((x) => x.orderId && x.orderId === c.orderId));
+        return [...correctionList, ...unsaved];
+      });
+      const takerFallback = new Map<string, string>();
+      correctionList.forEach((c) => { if (c.orderId && c.takerName) takerFallback.set(c.orderId, c.takerName); });
+
       const oMap = new Map<string, Order>();
-      oList.forEach((o) => oMap.set(o.id, o));
+      applyPhoneCorrections(oList, correctionList).forEach((o) => oMap.set(o.id, o));
 
       // 4. Fetch Problems
       const { data: problemsData } = await fetchAllRows(() =>
@@ -383,7 +416,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           .order('id', { ascending: true })
       );
       if (problemsData) {
-        setProblems(problemsData.map((row) => transformProblemFromDb(row, pMap, oMap)));
+        setProblems(problemsData.map((row) => transformProblemFromDb(row, pMap, oMap, takerFallback)));
       }
 
       // 5. Fetch Customer Calls
@@ -459,6 +492,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     currentUserRef.current = null;
     setUsers([]);
     setAllOrders([]);
+    setPhoneCorrections([]);
     setProblems([]);
     setCustomerCalls([]);
     setCallClicks([]);
@@ -619,6 +653,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           } else if (payload.eventType === 'DELETE') {
             setProblems((prev) => prev.filter((p) => p.id !== (payload.old as any).id));
           }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'phone_corrections' },
+        (payload) => {
+          const c = transformPhoneCorrectionFromDb(payload.new, profilesMap);
+          setPhoneCorrections((prev) =>
+            prev.some((x) => x.id === c.id || (x.id.startsWith('local-') && x.orderId && x.orderId === c.orderId))
+              ? prev.map((x) => (x.id.startsWith('local-') && x.orderId && x.orderId === c.orderId ? c : x))
+              : [...prev, c]
+          );
         }
       )
       .on(
@@ -991,6 +1037,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const priorityIndexes = useMemo(() => {
     const customerProblemCounts = new Map<string, number>();
     problems.forEach((problem) => {
+      if (problem.customerPhoneInvalid) return; // belongs to somebody who never ordered
       customerProblemCounts.set(
         problem.customerPhone,
         (customerProblemCounts.get(problem.customerPhone) || 0) + 1
@@ -1170,6 +1217,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       compensationType?: CompensationType;
       compensationDetails?: string;
       compensationStatus?: CompensationStatus;
+      phoneCorrection?: { reason: PhoneErrorReason; correctPhone?: string };
     }
   ): Promise<string | null | false> => {
     const order = allOrders.find((o) => o.id === orderId);
@@ -1184,13 +1232,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const nowIso = new Date().toISOString();
 
+    // "ماطلبتش": the number typed on this order is not the customer's. Keep the real one (if he gave it) for the records.
+    const phoneFix = data.result === 'problem' ? data.phoneCorrection : undefined;
+    const wrongPhone = normalizePhoneNumber(order.customerPhone) || order.customerPhone;
+    const correctPhone = phoneFix?.correctPhone ? normalizePhoneNumber(phoneFix.correctPhone) || phoneFix.correctPhone : undefined;
+    const recordPhone = correctPhone || order.customerPhone;
+
     // 1. Insert into customer_calls
     const callRecord: CustomerCall = {
       id: `call-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       orderId: order.id,
       orderNumber: order.orderNumber,
       customerName: order.customerName,
-      customerPhone: order.customerPhone,
+      customerPhone: recordPhone,
       userId: currentUser?.id || 'sys',
       userName: currentUser?.name || 'مستخدم',
       callResult: data.result,
@@ -1282,10 +1336,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         orderId: order.id,
         orderNumber: order.orderNumber,
         customerName: order.customerName,
-        customerPhone: order.customerPhone,
+        customerPhone: recordPhone,
         branchName: order.branchName,
         source: item.source,
         type: item.type,
+        takerName: order.takerName,
+        customerPhoneInvalid: isDenialProblem(item) && !correctPhone,
         details: data.problemDetails || 'بدون تفاصيل إضافية',
         status: isResolvedOnCall
           ? hasComp
@@ -1369,6 +1425,58 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           prev.some((p) => p.id === savedProblemId) ? prev : [{ ...problemRecord, id: savedProblemId }, ...prev]
         );
       }
+    }
+
+    // 2b. Save the phone correction: the customer card gets the right number, the typed one is marked "not his"
+    if (phoneFix) {
+      const correction: PhoneCorrection = {
+        id: `local-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        branchName: order.branchName,
+        customerName: order.customerName,
+        wrongPhone,
+        correctPhone,
+        reason: phoneFix.reason,
+        takerName: order.takerName,
+        reportedByUserName: currentUser?.name,
+        createdAt: nowIso,
+      };
+      let saved = correction;
+      if (isSupabaseConfigured()) {
+        try {
+          const { data: corrRow, error: corrErr } = await supabase
+            .from('phone_corrections')
+            .insert({
+              order_id: order.id,
+              order_number: order.orderNumber,
+              branch_name: order.branchName,
+              customer_name: order.customerName,
+              wrong_phone: wrongPhone,
+              correct_phone: correctPhone || null,
+              reason: phoneFix.reason,
+              taker_name: order.takerName || null,
+              reported_by: currentUser?.id || null,
+            })
+            .select('*')
+            .single();
+          if (corrErr) {
+            console.error('Could not save phone correction:', corrErr);
+            if (typeof window !== 'undefined') window.alert('اتسجلت المشكلة، لكن تصحيح الرقم اتطبّق في الجلسة دي بس. شغّل ملف db/phone_corrections.sql في Supabase عشان يتحفظ.');
+          } else if (corrRow) {
+            saved = transformPhoneCorrectionFromDb(corrRow, profilesMap);
+          }
+        } catch (e) {
+          console.warn('Could not save phone correction:', e);
+        }
+      }
+      setPhoneCorrections((prev) => (prev.some((c) => c.id === saved.id) ? prev : [...prev, saved]));
+      addAuditLog(
+        'تصحيح رقم عميل (ماطلبتش)',
+        'عميل',
+        `الأوردر #${order.orderNumber} (${order.customerName}): الرقم ${wrongPhone} معلّم غير صالح لهذا العميل${correctPhone ? ` والرقم الصحيح ${correctPhone}` : ' ولم يُذكر رقم صحيح'}${order.takerName ? ` · الكاشير: ${order.takerName}` : ''}`,
+        order.id
+      );
     }
 
     // 3. Update order in Supabase and release lock
@@ -1464,6 +1572,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const ordersToDistribute = enrichedOrders.filter(
       (o) =>
         !o.isVoid &&
+        !o.phoneInvalid &&
         (targetOrderIds ? targetOrderIds.includes(o.id) : !o.assignedToUserId)
     );
 
@@ -2150,6 +2259,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         orders,
         voidOrders,
         problems,
+        phoneCorrections,
         customerCalls,
         callClicks,
         importedFiles,

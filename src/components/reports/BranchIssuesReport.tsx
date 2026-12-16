@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { DownloadIcon } from '../icons/SvgIcons';
 import { cleanBranchName, formatProblemType, isProblemUnresolved } from '../../services/problemLabels';
 import { groupProblems } from '../../services/problemGroups';
+import { denialStatsByTaker } from '../../services/phoneCorrections';
 import { downloadStructuredReport, printStructuredReport, StructuredPdfReport } from '../../services/reportPdf';
 import { SOURCE_LABEL, STATUS_LABEL, download, fmt, noDetails } from './ProblemReports';
 
@@ -126,6 +127,13 @@ export const BranchIssuesReport: React.FC = () => {
     .filter((b) => branchFilter === 'all' || b.name === branchFilter)
     .map((b) => onlyBranchSide ? { ...b, comments: b.comments.filter((c) => c.kind === 'call' || c.branchCaused) } : b), [branches, branchFilter, onlyBranchSide]);
 
+  // "ماطلبتش": how many times customers denied an order, per employee who took it (period + branch filter)
+  const takerStats = useMemo(() => denialStatsByTaker(problems.filter((p) => {
+    const d = localDateIso(p.createdAt);
+    return d >= from && d <= to && (branchFilter === 'all' || cleanBranchName(p.branchName) === branchFilter);
+  })), [problems, from, to, branchFilter]);
+  const denialTotal = takerStats.reduce((n, t) => n + t.total, 0);
+
   const rate = (b: BranchData) => (b.orders > 0 ? Math.round((b.branchCaused / b.orders) * 1000) / 10 : 0);
   const topTypes = (b: BranchData) => Array.from(b.types.values()).sort((x, y) => y.count - x.count);
   const topBranchType = (b: BranchData) => topTypes(b).find((t) => t.source === 'restaurant');
@@ -158,6 +166,7 @@ export const BranchIssuesReport: React.FC = () => {
     metrics: [
       { label: 'الطلبات', value: totals.orders }, { label: 'شكاوى سببها الفرع', value: totals.branchCaused },
       { label: 'أخطاء كول سنتر فقط (الفرع سليم)', value: totals.callCenterOnly }, { label: 'شكاوى مفتوحة', value: totals.unresolved },
+      { label: 'مرات «ماطلبتش»', value: denialTotal },
     ],
     sections: [
       {
@@ -166,6 +175,12 @@ export const BranchIssuesReport: React.FC = () => {
         headers: ['الفرع', 'الطلبات', 'VOID', 'شكاوى الفرع', 'معدل شكاوى الفرع %', 'أخطاء كول سنتر فقط', 'مفتوحة', 'تعويض معلّق', 'ملخص'],
         rows: visible.map((b) => [b.name, b.orders, b.voids, b.branchCaused, `${rate(b)}%`, b.callCenterOnly, b.unresolved, b.pendingComp, insight(b)]),
       },
+      ...(takerStats.length ? [{
+        title: 'ماطلبتش — لكل موظف أخد الأوردر',
+        note: 'كل مرة العميل قال فيها «ماطلبتش» (رقم اتسجل غلط / رقم قديم ماتمسحش) بتتحسب على الكاشير اللي سجّل الأوردر.',
+        headers: ['الموظف (الكاشير)', 'عدد المرات', 'رقم اتسجل غلط', 'رقم قديم ماتمسحش', 'من الإجمالي', 'الفروع'],
+        rows: takerStats.map((t) => [t.taker, t.total, t.wrong, t.stale, `${t.share}%`, t.branches.join('، ') || '-']),
+      }] : []),
       ...visible.filter((b) => b.complaints || b.comments.length).flatMap((b) => [
         {
           title: `فرع ${b.name} — أنواع المشاكل`,
@@ -231,9 +246,10 @@ export const BranchIssuesReport: React.FC = () => {
         <p className="text-[10px] leading-5 text-slate-400">الطلبات المحمّلة في النظام تغطي آخر 45 يوماً؛ لو اخترت فترة أقدم قد تظهر الشكاوى بدون عدد طلبات، ومعدل الشكاوى يكون غير دقيق.</p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
         {[{ l: 'طلبات صحيحة', v: totals.orders, c: 'bg-blue-50 text-blue-800 border-blue-100' }, { l: 'شكاوى سببها الفرع', v: totals.branchCaused, c: 'bg-orange-50 text-orange-800 border-orange-100' },
           { l: 'خطأ كول سنتر فقط', v: totals.callCenterOnly, c: 'bg-red-50 text-red-800 border-red-100' }, { l: 'لسه مفتوحة', v: totals.unresolved, c: 'bg-amber-50 text-amber-800 border-amber-100' },
+          { l: 'مرات «ماطلبتش»', v: denialTotal, c: 'bg-amber-50 text-amber-900 border-amber-200' },
           { l: 'تعليقات الموظفين', v: totals.comments, c: 'bg-slate-50 text-slate-700 border-slate-200' }].map((k) => (
           <div key={k.l} className={`rounded-2xl border p-4 ${k.c}`}><div className="text-[11px] font-black">{k.l}</div><div className="mt-2 text-2xl font-black tabular-nums">{k.v.toLocaleString('ar-EG')}</div></div>
         ))}
@@ -266,6 +282,28 @@ export const BranchIssuesReport: React.FC = () => {
           {visible.length === 0 && <div className="p-8 text-center text-slate-400">لا توجد بيانات في هذه الفترة</div>}
         </div>
       </div>
+
+      {takerStats.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+          <h4 className="mb-1 font-black text-slate-900">«ماطلبتش» لكل موظف أخد الأوردر</h4>
+          <p className="mb-3 text-[11px] text-slate-500">رقم اتسجل غلط أو رقم قديم ماتمسحش — بتتحسب على الكاشير اللي سجّل الأوردر (TAKER).</p>
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[520px] text-right text-xs">
+              <thead className="bg-slate-50 text-[11px] font-black text-slate-600"><tr>{['الموظف (الكاشير)', 'عدد المرات', 'رقم اتسجل غلط', 'رقم قديم ماتمسحش', 'من الإجمالي', 'الفروع'].map((h) => <th key={h} className="p-3">{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {takerStats.map((t) => (
+                  <tr key={t.taker} className="hover:bg-slate-50">
+                    <td className="p-3 font-black text-slate-900">{t.taker}</td>
+                    <td className="p-3 font-black text-amber-800">{t.total}</td>
+                    <td className="p-3">{t.wrong}</td><td className="p-3">{t.stale}</td><td className="p-3">{t.share}%</td>
+                    <td className="p-3 text-slate-600">{t.branches.join('، ') || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {visible.filter((b) => b.complaints || b.comments.length).map((b) => {
         const types = topTypes(b); const max = types[0]?.count || 1;

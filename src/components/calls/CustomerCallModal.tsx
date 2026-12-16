@@ -24,7 +24,10 @@ import {
   ProblemSource,
   Problem,
 } from '../../types';
-import { generateSmartCallScript } from '../../services/algorithms';
+import { generateSmartCallScript, normalizePhoneNumber } from '../../services/algorithms';
+import { PHONE_ERROR_REASONS } from '../../services/problemLabels';
+import { isValidEgyptianMobile } from '../../services/phoneCorrections';
+import { PhoneErrorReason } from '../../types';
 import { formatItemName } from '../../services/arabicItemFixer';
 import { findCustomerProblems } from '../../services/customerHistory';
 import { CustomerProblemHistory } from '../customers/CustomerProblemHistory';
@@ -75,6 +78,11 @@ export const CustomerCallModal: React.FC = () => {
   const [conflictError, setConflictError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [showScriptDrawer, setShowScriptDrawer] = useState<boolean>(true);
+  // "العميل يقول ماطلبتش" quick flow
+  const [denialMode, setDenialMode] = useState<boolean>(false);
+  const [denialReason, setDenialReason] = useState<PhoneErrorReason | null>(null);
+  const [correctPhoneInput, setCorrectPhoneInput] = useState<string>('');
+  const [denialNote, setDenialNote] = useState<string>('');
 
   const order = allOrders.find((o) => o.id === activeCallModalOrderId);
   const replacementOrder = order ? findReplacementOrder(order, allOrders) : undefined;
@@ -107,8 +115,17 @@ export const CustomerCallModal: React.FC = () => {
       setConflictError(null);
       setValidationError(null);
       setShowScriptDrawer(Boolean(order.replacementForOrderId || (order.priorityScore || 0) >= 60));
+      setDenialMode(false);
+      setDenialReason(null);
+      setCorrectPhoneInput('');
+      setDenialNote('');
     }
   }, [activeCallModalOrderId]);
+
+  // Any other call result cancels the "ماطلبتش" flow
+  useEffect(() => {
+    if (callResult !== 'problem') setDenialMode(false);
+  }, [callResult]);
 
   // Live timer interval while in call
   useEffect(() => {
@@ -197,7 +214,22 @@ export const CustomerCallModal: React.FC = () => {
       return;
     }
 
-    if (callResult === 'problem') {
+    if (callResult === 'problem' && denialMode) {
+      if (!denialReason) {
+        setValidationError('اختار سبب المشكلة: الرقم اتسجل غلط، ولا الرقم القديم ماتمسحش');
+        return;
+      }
+      if (correctPhoneInput.trim()) {
+        if (!isValidEgyptianMobile(correctPhoneInput)) {
+          setValidationError('الرقم الصحيح غير صالح — لازم رقم موبايل مصري من 11 رقم (مثال: 01012345678)');
+          return;
+        }
+        if (normalizePhoneNumber(correctPhoneInput) === normalizePhoneNumber(order.customerPhone)) {
+          setValidationError('الرقم الصحيح هو نفس الرقم المسجل — لو العميل مش هو صاحب الرقم سيب الخانة فاضية');
+          return;
+        }
+      }
+    } else if (callResult === 'problem') {
       if (problemItems.length === 0) {
         setValidationError('يرجى اختيار مشكلة واحدة على الأقل (تقدر تختار أكتر من مشكلة)');
         return;
@@ -227,8 +259,36 @@ export const CustomerCallModal: React.FC = () => {
     savingRef.current = true;
     let nextId: string | null | false = null;
     try {
-    const comp = problemResolutionMode === 'resolved_on_call' ? resolveCompensation(compChoice, compCatalog) : null;
-    nextId = await submitCallResult(order.id, {
+    const isDenial = callResult === 'problem' && denialMode && Boolean(denialReason);
+    const reasonLabel = PHONE_ERROR_REASONS.find((r) => r.id === denialReason)?.label || '';
+    const correctNorm = correctPhoneInput.trim() ? normalizePhoneNumber(correctPhoneInput) : '';
+    const denialDetails = isDenial
+      ? [
+          'العميل بيقول إنه ماطلبش.',
+          `السبب: ${reasonLabel}.`,
+          `الرقم المسجّل: ${order.customerPhone}.`,
+          correctNorm ? `الرقم الصحيح اللي ذكره العميل: ${correctNorm}.` : 'العميل لم يذكر رقماً صحيحاً.',
+          order.takerName ? `الكاشير: ${order.takerName}.` : '',
+          denialNote.trim() ? `ملاحظة الموظف: ${denialNote.trim()}` : '',
+        ].filter(Boolean).join(' ')
+      : undefined;
+    // Verbal apology is part of the resolution text only - it is never recorded as a compensation
+    const comp = !isDenial && problemResolutionMode === 'resolved_on_call' ? resolveCompensation(compChoice, compCatalog) : null;
+    nextId = await submitCallResult(order.id, isDenial ? {
+      result: callResult,
+      notes: notes.trim() || undefined,
+      problemSource: 'call_center',
+      problemItems: [{ source: 'call_center', type: denialReason! }],
+      problemType: denialReason!,
+      problemDetails: denialDetails,
+      problemResolutionMode: 'resolved_on_call',
+      resolutionDetails: correctNorm
+        ? `الرقم اتصحّح على كارت العميل (${order.customerPhone} ← ${correctNorm}) واتعلّم الرقم القديم "غير صالح لهذا العميل". الأوردر اتشال من طابور الاتصال.`
+        : `اتعلّم الرقم ${order.customerPhone} "غير صالح لهذا العميل" (مفيش رقم صحيح). الأوردر اتشال من طابور الاتصال.`,
+      callDurationSeconds: durationSeconds,
+      customerRating: Math.min(2, customerRating),
+      phoneCorrection: { reason: denialReason!, correctPhone: correctNorm || undefined },
+    } : {
       result: callResult,
       notes: notes.trim() || undefined,
       problemSource: problemItems[0]?.source,
@@ -374,6 +434,11 @@ export const CustomerCallModal: React.FC = () => {
                   فتح في تطبيق الاتصال
                 </a>
               </div>
+              {order.phoneCorrected && (
+                <div className="text-[11px] font-bold text-emerald-100 bg-emerald-900/30 rounded-lg px-2 py-1">
+                  رقم مصحّح على كارت العميل (كان <span dir="ltr">{order.originalPhone}</span> وكان غلط)
+                </div>
+              )}
               {isCalling && (
                 <div className="text-[11px] text-red-100">لو الاتصال مبدأش: الرقم اتنسخ تلقائياً، الصقه (Ctrl+V) في Bobwich Phone.</div>
               )}
@@ -593,9 +658,9 @@ export const CustomerCallModal: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setCallResult('problem')}
+                onClick={() => { setDenialMode(false); setCallResult('problem'); }}
                 className={`p-3.5 rounded-xl border-2 flex items-center justify-center gap-2.5 font-display font-bold text-base transition-all cursor-pointer ${
-                  callResult === 'problem'
+                  callResult === 'problem' && !denialMode
                     ? 'bg-red-600 text-white border-red-700 shadow-xs'
                     : 'bg-red-50/50 hover:bg-red-50 text-red-800 border-red-200'
                 }`}
@@ -604,6 +669,95 @@ export const CustomerCallModal: React.FC = () => {
                 <span>[2] عنده مشكلة أو شكوى</span>
               </button>
             </div>
+
+            {/* Quick button: customer says he never ordered */}
+            <button
+              type="button"
+              onClick={() => {
+                setCallResult('problem');
+                setDenialMode(true);
+                setProblemItems([]);
+                setProblemDetails('');
+                setProblemResolutionMode(null);
+              }}
+              className={`w-full p-3 rounded-xl border-2 flex items-center justify-center gap-2.5 font-bold text-sm transition-all cursor-pointer ${
+                denialMode
+                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                  : 'bg-amber-50/60 hover:bg-amber-50 text-amber-900 border-amber-300'
+              }`}
+            >
+              <PhoneCallIcon size={18} />
+              <span>العميل يقول ماطلبتش (الرقم مش بتاعه)</span>
+            </button>
+
+            {callResult === 'problem' && denialMode && (
+              <div className="p-4 bg-amber-50/80 border border-amber-300 rounded-xl space-y-3.5 animate-in fade-in duration-150">
+                <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                  <AlertCircleIcon size={16} className="text-amber-600" />
+                  <span>العميل بيقول ماطلبش — مشكلة كول سنتر جاهزة، اختار السبب:</span>
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {PHONE_ERROR_REASONS.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setDenialReason(r.id)}
+                      aria-pressed={denialReason === r.id}
+                      className={`p-3 rounded-xl border-2 text-right transition-all cursor-pointer space-y-1 ${
+                        denialReason === r.id
+                          ? 'bg-white border-amber-600 ring-2 ring-amber-500/20'
+                          : 'bg-white hover:bg-amber-50/60 border-slate-200'
+                      }`}
+                    >
+                      <div className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
+                        {denialReason === r.id && <CheckIcon size={13} className="text-amber-700" />}
+                        <span>{r.label}</span>
+                      </div>
+                      <p className="text-2xs text-slate-500 leading-relaxed">{r.hint}</p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-2xs font-bold text-slate-700 mb-1">
+                      الرقم الصحيح للعميل (لو ذكره)
+                    </label>
+                    <input
+                      value={correctPhoneInput}
+                      onChange={(e) => setCorrectPhoneInput(e.target.value)}
+                      dir="ltr"
+                      inputMode="tel"
+                      placeholder="01XXXXXXXXX — اتركه فاضي لو مذكرش رقم"
+                      className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-2xs font-bold text-slate-700 mb-1">ملاحظة (اختياري)</label>
+                    <input
+                      value={denialNote}
+                      onChange={(e) => setDenialNote(e.target.value)}
+                      placeholder="أي تفصيلة قالها العميل..."
+                      className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                <ul className="text-2xs text-slate-600 leading-relaxed list-disc pr-4 space-y-0.5">
+                  <li>الرقم الصحيح بيتحدّث على كارت العميل، والرقم المسجّل ({order.customerPhone}) بيتعلّم «غير صالح لهذا العميل».</li>
+                  <li>الأوردر بيتشال من طابور الاتصال ويتسجل تحت مشاكل الكول سنتر على الكاشير: <b>{order.takerName || 'غير معروف'}</b>.</li>
+                  <li>صاحب الرقم الغلط غالباً شخص بريء: مفيش حظر عليه، والاعتذار الشفهي لا يُسجل كتعويض.</li>
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => { setDenialMode(false); setDenialReason(null); setCorrectPhoneInput(''); }}
+                  className="text-2xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                >
+                  إلغاء — مش ده المطلوب
+                </button>
+              </div>
+            )}
 
             {/* Customer Satisfaction Rating (CSAT Stars) */}
             {callResult === 'tamam' && (
@@ -680,7 +834,7 @@ export const CustomerCallModal: React.FC = () => {
             </div>
 
             {/* Problem Detailed Branching */}
-            {callResult === 'problem' && (
+            {callResult === 'problem' && !denialMode && (
               <div className="mt-3 p-4 bg-red-50/70 border border-red-200 rounded-xl space-y-3.5 animate-in fade-in duration-150">
                 <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
                   <AlertCircleIcon size={16} className="text-red-600" />

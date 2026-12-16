@@ -5,8 +5,10 @@ import { formatProblemType } from '../../services/problemLabels';
 import { PhoneNumber } from '../common/PhoneNumber';
 import {
   ALL_BRANCHES, ProblemStats, branchStatsCsvRows, computeStats, customerProblemsCsvRows, filterByBranch,
-  groupCustomers, sharePct, splitByBranch, CustomerBucket,
+  groupCustomers, sharePct, splitByBranch, CustomerBucket, isCallCenterBranch, dualCustomerKeys, orderBranchOf,
+  callCenterByOrderBranch, takerDenialCsvRows,
 } from '../../services/customerBranchReport';
+import { denialStatsByTaker } from '../../services/phoneCorrections';
 
 export const STATUS_LABEL: Record<string, string> = {
   open: 'مفتوحة', escalated: 'مصعّدة للإدارة', in_progress: 'قيد المتابعة',
@@ -140,6 +142,7 @@ export const DualSourceReport: React.FC<{ problems: Problem[] }> = ({ problems }
 export const exportCustomerProblemsCsv = (problems: Problem[], branch: string = ALL_BRANCHES) =>
   download(customerProblemsCsvRows(problems, branch), branch === ALL_BRANCHES ? 'customers-problems-by-branch' : `customers-problems-${branch}`);
 export const exportBranchStatsCsv = (problems: Problem[]) => download(branchStatsCsvRows(problems), 'branches-problems-stats');
+export const exportTakerDenialCsv = (problems: Problem[]) => download(takerDenialCsvRows(problems), 'taker-denials');
 
 const Stat: React.FC<{ label: string; value: React.ReactNode; tone?: string }> = ({ label, value, tone = 'text-slate-900' }) => (
   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -149,11 +152,12 @@ const Stat: React.FC<{ label: string; value: React.ReactNode; tone?: string }> =
 );
 
 const StatsCards: React.FC<{ stats: ProblemStats }> = ({ stats }) => (
-  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2">
     <Stat label="إجمالي المشاكل" value={stats.total} />
     <Stat label="العملاء" value={stats.customers} />
     <Stat label="مطعم / فرع" value={stats.restaurant} tone="text-orange-700" />
     <Stat label="كول سنتر" value={stats.callCenter} tone="text-red-700" />
+    <Stat label="ماطلبتش" value={stats.denials} tone="text-amber-800" />
     <Stat label="مفتوحة" value={stats.open} tone="text-amber-700" />
     <Stat label="تم حلها" value={stats.resolved} tone="text-emerald-700" />
     <Stat label="تكررت مشاكلهم" value={stats.repeatCustomers} />
@@ -178,8 +182,7 @@ const TypeBars: React.FC<{ stats: ProblemStats; limit?: number }> = ({ stats, li
   );
 };
 
-const CustomerCard: React.FC<{ g: CustomerBucket }> = ({ g }) => {
-  const dual = g.restaurant > 0 && g.callCenter > 0;
+const CustomerCard: React.FC<{ g: CustomerBucket; dual?: boolean }> = ({ g, dual = false }) => {
   return (
     <details className={`rounded-xl border ${dual ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200'}`}>
       <summary className="cursor-pointer p-3 flex flex-wrap items-center gap-2 text-xs">
@@ -196,7 +199,8 @@ const CustomerCard: React.FC<{ g: CustomerBucket }> = ({ g }) => {
             <div className="flex flex-wrap gap-2 items-center">
               <span className={`rounded-full px-2 py-0.5 font-bold ${p.source === 'restaurant' ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-800'}`}>{SOURCE_LABEL[p.source]}</span>
               <span className="font-bold">{formatProblemType(p.type)}</span>
-              <span className="text-slate-500">#{p.orderNumber} · {fmt(p.createdAt)}</span>
+              <span className="text-slate-500">#{p.orderNumber} · {orderBranchOf(p)} · {fmt(p.createdAt)}</span>
+              {p.takerName && <span className="text-slate-500">الكاشير: <b className="text-slate-700">{p.takerName}</b></span>}
               <span className="mr-auto font-bold">{STATUS_LABEL[p.status] || p.status}</span>
             </div>
             {noDetails(p.details) && <div className="text-slate-600 whitespace-pre-wrap mt-1">{p.details}</div>}
@@ -223,10 +227,14 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
   const stats = useMemo(() => computeStats(scoped), [scoped]);
   const sections = useMemo(() => splitByBranch(scoped), [scoped]);
 
+  // Branches and the call center are separate rows, so "from both sides" is decided over all the data, not per row
+  const dualKeys = useMemo(() => dualCustomerKeys(problems), [problems]);
+  const takers = useMemo(() => denialStatsByTaker(scoped), [scoped]);
+  const maxTaker = takers[0]?.total || 1;
   const pickGroups = (items: Problem[]) => groupCustomers(items)
-    .filter((g) => (!onlyDual || (g.restaurant && g.callCenter)) && (!q || g.name.includes(q) || g.phone.includes(q)));
+    .filter((g) => (!onlyDual || dualKeys.has(g.key)) && (!q || g.name.includes(q) || g.phone.includes(q)));
   const split = activeBranch === ALL_BRANCHES && view === 'split';
-  const flatGroups = useMemo(() => (split ? [] : pickGroups(scoped)), [split, scoped, onlyDual, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flatGroups = useMemo(() => (split ? [] : pickGroups(scoped)), [split, scoped, onlyDual, q, dualKeys]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="space-y-4">
@@ -234,14 +242,14 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-900 text-base">
-              مشاكل كل عميل {activeBranch === ALL_BRANCHES ? '— كل الفروع' : `— فرع ${activeBranch}`}
+              مشاكل كل عميل {activeBranch === ALL_BRANCHES ? '— كل الفروع' : isCallCenterBranch(activeBranch) ? `— ${activeBranch}` : `— فرع ${activeBranch}`}
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">الإحصائيات دي بتتحسب على الفرع المختار بس، ومش بتتأثر بالبحث.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select value={activeBranch} onChange={(e) => onBranchChange(e.target.value)} className="border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold bg-white">
-              <option value={ALL_BRANCHES}>كل الفروع ({problems.length})</option>
-              {allBranchSections.map((x) => <option key={x.branch} value={x.branch}>فرع {x.branch} ({x.stats.total})</option>)}
+              <option value={ALL_BRANCHES}>كل الفروع والكول سنتر ({problems.length})</option>
+              {allBranchSections.map((x) => <option key={x.branch} value={x.branch}>{isCallCenterBranch(x.branch) ? x.branch : `فرع ${x.branch}`} ({x.stats.total})</option>)}
             </select>
             {activeBranch === ALL_BRANCHES && (
               <div className="flex rounded-xl border border-slate-200 overflow-hidden text-xs font-bold">
@@ -262,16 +270,16 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
           </div>
           {activeBranch === ALL_BRANCHES && (
             <div className="overflow-x-auto">
-              <div className="text-xs font-black text-slate-700 mb-2">مقارنة الفروع <span className="font-normal text-slate-400">(اضغط على فرع لعرضه لوحده)</span></div>
+              <div className="text-xs font-black text-slate-700 mb-2">مقارنة الفروع <span className="font-normal text-slate-400">(الكول سنتر صف مستقل · اضغط على صف لعرضه لوحده)</span></div>
               <table className="w-full text-right text-xs min-w-[420px]">
                 <thead><tr className="text-slate-500 border-b border-slate-100">
-                  {['الفرع', 'المشاكل', '%', 'العملاء', 'مطعم', 'كول سنتر', 'مفتوحة'].map((h) => <th key={h} className="p-1.5 font-bold">{h}</th>)}
+                  {['الفرع', 'المشاكل', '%', 'العملاء', 'مفتوحة', 'ماطلبتش'].map((h) => <th key={h} className="p-1.5 font-bold">{h}</th>)}
                 </tr></thead>
                 <tbody>
                   {sections.map(({ branch: b, stats: s }) => (
-                    <tr key={b} onClick={() => onBranchChange(b)} className="border-b border-slate-50 hover:bg-slate-50 cursor-pointer">
-                      <td className="p-1.5 font-bold">{b}</td><td className="p-1.5">{s.total}</td><td className="p-1.5 text-slate-500">{sharePct(s.total, stats.total)}%</td>
-                      <td className="p-1.5">{s.customers}</td><td className="p-1.5 text-orange-700">{s.restaurant}</td><td className="p-1.5 text-red-700">{s.callCenter}</td><td className="p-1.5 text-amber-700">{s.open}</td>
+                    <tr key={b} onClick={() => onBranchChange(b)} className={`border-b border-slate-50 hover:bg-slate-50 cursor-pointer ${isCallCenterBranch(b) ? 'bg-red-50/60' : ''}`}>
+                      <td className="p-1.5 font-bold">{isCallCenterBranch(b) ? `🎧 ${b}` : b}</td><td className="p-1.5">{s.total}</td><td className="p-1.5 text-slate-500">{sharePct(s.total, stats.total)}%</td>
+                      <td className="p-1.5">{s.customers}</td><td className="p-1.5 text-amber-700">{s.open}</td><td className="p-1.5 text-amber-800 font-bold">{s.denials}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -280,6 +288,29 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
           )}
         </div>
       </div>
+
+      {takers.length > 0 && (
+        <div className="bg-white rounded-2xl border border-amber-200 shadow-sm p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-black text-slate-900 text-sm">«ماطلبتش» لكل موظف أخد الأوردر</h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">كل مرة العميل بيقول ماطلبتش بتتحسب على الكاشير اللي سجّل الأوردر — ده أوضح مؤشر على مين بيسجّل أرقام غلط.</p>
+            </div>
+            <button type="button" onClick={() => exportTakerDenialCsv(scoped)} className="text-xs font-bold rounded-xl bg-slate-900 text-white px-3 py-2">CSV</button>
+          </div>
+          <div className="space-y-1.5">
+            {takers.map((t) => (
+              <div key={t.taker} className="flex items-center gap-2 text-xs">
+                <div className="w-44 shrink-0 font-bold text-slate-800 truncate" title={t.taker}>{t.taker}</div>
+                <div className="flex-1 h-2.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-amber-500" style={{ width: `${Math.max(4, (t.total / maxTaker) * 100)}%` }} /></div>
+                <div className="w-52 shrink-0 text-slate-600">
+                  <b className="text-slate-900">{t.total}</b> · غلط {t.wrong} · قديم {t.stale} · {t.share}%
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -294,16 +325,18 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
           return (
             <details key={b} className="rounded-2xl border border-slate-300" open={sections.length <= 3}>
               <summary className="cursor-pointer p-3 bg-slate-100 rounded-2xl flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-black text-sm">فرع {b}</span>
+                <span className="font-black text-sm">{isCallCenterBranch(b) ? `🎧 ${b}` : `فرع ${b}`}</span>
                 <span className="bg-white rounded-full px-2 py-0.5 font-bold">{s.total} مشكلة</span>
                 <span className="bg-white rounded-full px-2 py-0.5 font-bold">{s.customers} عميل</span>
-                <span className="bg-orange-100 text-orange-800 rounded-full px-2 py-0.5 font-bold">مطعم: {s.restaurant}</span>
-                <span className="bg-red-100 text-red-800 rounded-full px-2 py-0.5 font-bold">كول سنتر: {s.callCenter}</span>
+                {s.denials > 0 && <span className="bg-amber-200 text-amber-900 rounded-full px-2 py-0.5 font-bold">ماطلبتش: {s.denials}</span>}
                 <span className="bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 font-bold">مفتوحة: {s.open}</span>
+                {isCallCenterBranch(b) && callCenterByOrderBranch(items).slice(0, 4).map((x) => (
+                  <span key={x.branch} className="bg-red-100 text-red-800 rounded-full px-2 py-0.5 font-bold">على أوردرات {x.branch}: {x.count}</span>
+                ))}
                 {s.topTypes[0] && <span className="text-slate-600">الأكثر: {s.topTypes[0].label} ({s.topTypes[0].count})</span>}
               </summary>
               <div className="p-3 space-y-2">
-                {groups.map((g) => <CustomerCard key={g.key} g={g} />)}
+                {groups.map((g) => <CustomerCard key={g.key} g={g} dual={dualKeys.has(g.key)} />)}
                 {groups.length === 0 && <div className="p-4 text-center text-xs text-slate-400">لا يوجد عملاء مطابقين</div>}
               </div>
             </details>
@@ -311,7 +344,7 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
         }) : (
           <>
             <div className="text-xs font-bold text-slate-500">{flatGroups.length} عميل</div>
-            {flatGroups.map((g) => <CustomerCard key={g.key} g={g} />)}
+            {flatGroups.map((g) => <CustomerCard key={g.key} g={g} dual={dualKeys.has(g.key)} />)}
           </>
         )}
         {!split && flatGroups.length === 0 && <div className="p-8 text-center text-slate-400">لا يوجد عملاء</div>}

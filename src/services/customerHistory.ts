@@ -19,7 +19,7 @@ export const findCustomerProblems = (
   const keys = new Set(phones.map(phoneKey).filter((key) => key.length >= 8));
   if (keys.size === 0) return [];
   return problems
-    .filter((problem) => keys.has(phoneKey(problem.customerPhone)) && !excludeProblemIds.includes(problem.id))
+    .filter((problem) => !problem.customerPhoneInvalid && keys.has(phoneKey(problem.customerPhone)) && !excludeProblemIds.includes(problem.id))
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 };
 
@@ -93,7 +93,7 @@ export const findReturningCustomers = (
     const groupDrafts = indices.map((index) => drafts[index]);
     const groupKeys = new Set(indices.flatMap((index) => phonesByDraft[index]));
     const history = problems
-      .filter((problem) => groupKeys.has(phoneKey(problem.customerPhone)))
+      .filter((problem) => !problem.customerPhoneInvalid && groupKeys.has(phoneKey(problem.customerPhone)))
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     const first = groupDrafts[0];
     return {

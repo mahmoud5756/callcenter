@@ -193,6 +193,8 @@ export const OrdersListView: React.FC = () => {
                   </td>
                   <td className="p-3.5 font-mono text-slate-600" dir="ltr">
                     <PhoneNumber phone={order.customerPhone} />
+                    {order.phoneInvalid && <div className="mt-1 font-sans text-3xs font-bold text-red-700" dir="rtl">الرقم غير صالح لهذا العميل (ماطلبتش)</div>}
+                    {order.phoneCorrected && <div className="mt-1 font-sans text-3xs font-bold text-emerald-700" dir="rtl">رقم مصحّح — كان {order.originalPhone}</div>}
                   </td>
                   <td className="p-3.5 text-slate-800 font-bold">
                     فرع {order.branchName || 'الرئيسي'}
