@@ -94,6 +94,7 @@ const fetchAllRows = async (
 export type NavigationTab =
   | 'dashboard'
   | 'queue'
+  | 'queue_management'
   | 'previous_pending'
   | 'orders'
   | 'voids'
