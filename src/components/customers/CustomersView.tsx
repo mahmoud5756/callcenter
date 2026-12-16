@@ -29,7 +29,7 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleString('ar-EG', { dat
 
 export const CustomersView: React.FC = () => {
   const { allOrders, customerCalls, problems, setActiveCallModalOrderId, currentUser, inboundFeedback, feedbackBlocklist, blockFeedbackCustomer, unblockFeedbackCustomer } = useApp();
-  const canManageBlock = currentUser?.role === 'admin' || currentUser?.role === 'manager';
+  const canManageBlock = currentUser?.role === 'admin' || currentUser?.role === 'manager' || currentUser?.role === 'customer_service';
   const [blockMsg, setBlockMsg] = useState('');
   const [newBlock, setNewBlock] = useState({ phone: '', name: '', reason: '' });
   const blockedKeys = useMemo(() => new Set(feedbackBlocklist.map((b) => b.phone)), [feedbackBlocklist]);

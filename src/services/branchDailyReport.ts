@@ -13,12 +13,13 @@ interface BranchOrderRow {
   locked_by: string | null;
   locked_at: string | null;
   upload_id: string | null;
+  imported_file_id: string | null;
 }
 
 // Same open statuses as the company-wide DailyReport: "no answer"/"unavailable" are final call results, not backlog.
 const OPEN_DB_STATUSES = ['not_contacted', 'call_back_requested'];
 const PAGE_SIZE = 1000;
-const COLUMNS = 'id,order_date,assigned_to,status,customer_phone,alt_phone,locked_by,locked_at,upload_id';
+const COLUMNS = 'id,order_date,assigned_to,status,customer_phone,alt_phone,locked_by,locked_at,upload_id,imported_file_id';
 
 export const localDateIso = (value: Date | string) => {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -69,15 +70,20 @@ export const computeBranchSnapshot = async (args: {
   customerCalls: CustomerCall[];
   allOrders: Order[];
   lockTimeoutMinutes: number;
+  importedFileId?: string;
 }): Promise<DailyReportSnapshot> => {
   const { branch, date, users, customerCalls, allOrders } = args;
-  const dailyOrders = await fetchEveryPage(() =>
-    supabase.from('orders').select(COLUMNS).eq('branch_name', branch).eq('order_date', date).eq('is_void', false).order('id', { ascending: true })
-  );
-  const openOrders = await fetchEveryPage(() =>
-    supabase.from('orders').select(COLUMNS).eq('branch_name', branch).lte('order_date', date).eq('is_void', false)
-      .in('status', OPEN_DB_STATUSES).order('order_date', { ascending: true }).order('id', { ascending: true })
-  );
+  const dailyOrders = await fetchEveryPage(() => {
+    let query = supabase.from('orders').select(COLUMNS).eq('branch_name', branch).eq('order_date', date).eq('is_void', false);
+    if (args.importedFileId) query = query.eq('imported_file_id', args.importedFileId);
+    return query.order('id', { ascending: true });
+  });
+  const openOrders = await fetchEveryPage(() => {
+    let query = supabase.from('orders').select(COLUMNS).eq('branch_name', branch).lte('order_date', date).eq('is_void', false)
+      .in('status', OPEN_DB_STATUSES);
+    if (args.importedFileId) query = query.eq('imported_file_id', args.importedFileId);
+    return query.order('order_date', { ascending: true }).order('id', { ascending: true });
+  });
   const uploads = await fetchBranchUploads(
     branch,
     date,
@@ -92,7 +98,7 @@ export const computeBranchSnapshot = async (args: {
 
   // calls belong to the branch when their order belongs to it
   const branchOrderIds = new Set<string>([...dailyOrders.map((o) => o.id), ...openOrders.map((o) => o.id)]);
-  allOrders.forEach((o) => { if (o.branchName === branch) branchOrderIds.add(o.id); });
+  allOrders.forEach((o) => { if (o.branchName === branch && (!args.importedFileId || o.importedFileId === args.importedFileId)) branchOrderIds.add(o.id); });
   const dayCalls = customerCalls.filter((c) => localDateIso(c.createdAt) === date && branchOrderIds.has(c.orderId));
 
   const parent = dailyOrders.map((_, i) => i);

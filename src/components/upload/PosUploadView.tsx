@@ -124,6 +124,19 @@ export const PosUploadView: React.FC = () => {
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const branches = Array.from(new Set(editableOrders.map((o) => (o.branchName || 'الرئيسي').trim())));
       const name = fileName || 'POS_Orders_Report';
+      const shiftDate = editableOrders[0]?.orderDate || today;
+      const { data: closedShifts, error: closedShiftError } = await supabase
+        .from('imported_files')
+        .select('id,file_name,shift_date,status')
+        .eq('shift_date', shiftDate)
+        .eq('status', 'closed');
+      if (!closedShiftError && closedShifts && closedShifts.length > 0) {
+        setStatusMessage({
+          type: 'error',
+          text: `الشيفت بتاريخ ${shiftDate} مقفول بالفعل بالملف ${closedShifts[0].file_name || 'السابق'}. ارفع ملف شيفت جديد بتاريخ WORKING DATE مختلف، أو خلي المدير يعيد فتح الشيفت.`,
+        });
+        return;
+      }
       const { data: prev, error: prevErr } = await supabase
         .from('pos_uploads')
         .select('branch,file_name,uploaded_by_name,created_at')

@@ -15,10 +15,11 @@ const Stat: React.FC<{ label: string; value: number; tone?: string }> = ({ label
 );
 
 export const BranchReportView: React.FC = () => {
-  const { users, customerCalls, allOrders, currentUser, settings, addAuditLog, setActiveTab } = useApp();
+  const { users, customerCalls, allOrders, importedFiles, currentUser, settings, addAuditLog, setActiveTab } = useApp();
   const { branches, isManager } = useBranchOptions();
   const [branch, setBranch] = useState('');
   const [date, setDate] = useState(localDateIso(new Date()));
+  const [fileId, setFileId] = useState('all');
   const [saved, setSaved] = useState<BranchSnapshotItem | null>(null);
   const [live, setLive] = useState<DailyReportSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -26,6 +27,8 @@ export const BranchReportView: React.FC = () => {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const reportFiles = importedFiles.filter((file) => !branch || allOrders.some((order) => order.importedFileId === file.id && order.branchName === branch));
+  const selectedFile = reportFiles.find((file) => file.id === fileId);
 
   useEffect(() => {
     if (!branch && branches.length > 0) setBranch(branches[0]);
@@ -39,14 +42,15 @@ export const BranchReportView: React.FC = () => {
       setError('');
       setMessage('');
       try {
-        const item = await getBranchSnapshot(date, branch);
+        const reportDate = selectedFile?.shiftDate || date;
+        const item = await getBranchSnapshot(reportDate, branch);
         if (cancelled) return;
         setSaved(item);
         if (item?.status === 'closed') {
           setLive(null);
         } else {
           const snap = await computeBranchSnapshot({
-            branch, date, users, customerCalls, allOrders,
+            branch, date: reportDate, importedFileId: fileId === 'all' ? undefined : fileId, users, customerCalls, allOrders,
             lockTimeoutMinutes: settings.agentLockTimeoutMinutes,
           });
           if (!cancelled) setLive(snap);
@@ -61,7 +65,7 @@ export const BranchReportView: React.FC = () => {
     return () => { cancelled = true; };
     // customerCalls/allOrders/users change often; the report is reloaded by branch/date/manual refresh only
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branch, date, reloadKey]);
+  }, [branch, date, fileId, reloadKey, selectedFile?.shiftDate]);
 
   const closed = saved?.status === 'closed';
   const snapshot: DailyReportSnapshot | null = closed ? saved!.snapshot : live;
@@ -126,6 +130,12 @@ export const BranchReportView: React.FC = () => {
             </label>
             <label className="grid gap-1 text-[11px] font-bold text-slate-600">التاريخ
               <input type="date" max={today} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800" />
+            </label>
+            <label className="grid gap-1 text-[11px] font-bold text-slate-600">ملف الشيفت
+              <select value={fileId} onChange={(e) => setFileId(e.target.value)} className="h-10 max-w-[260px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800">
+                <option value="all">كل ملفات الشيفت في التاريخ</option>
+                {reportFiles.map((file) => <option key={file.id} value={file.id}>{file.fileName} — {file.shiftDate || file.uploadDate || 'غير محدد'}{file.status === 'closed' ? ' (مقفول)' : ''}</option>)}
+              </select>
             </label>
             <button onClick={printPdf} disabled={!snapshot || loading} className="inline-flex h-10 items-center gap-2 rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"><DownloadIcon size={15} /> تحميل PDF</button>
             {!closed && (

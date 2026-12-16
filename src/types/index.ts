@@ -289,6 +289,13 @@ export interface PhoneCorrection {
 export interface ImportedFile {
   id: string;
   fileName: string;
+  /** POS WORKING DATE; remains stable even when the file is uploaded later. */
+  shiftDate?: string;
+  /** Actual calendar date/time on which the file was uploaded. */
+  uploadDate?: string;
+  status?: 'open' | 'closed';
+  closedAt?: string;
+  closedByUserId?: string;
   importedByUserId: string;
   importedByUserName: string;
   totalRecords: number;

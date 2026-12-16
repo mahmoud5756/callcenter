@@ -96,6 +96,7 @@ export type NavigationTab =
   | 'orders'
   | 'voids'
   | 'problems'
+  | 'problem_edit'
   | 'customers'
   | 'assignment'
   | 'reports'
@@ -157,6 +158,7 @@ interface AppContextType {
   customerCalls: CustomerCall[];
   callClicks: CallClick[];
   importedFiles: ImportedFile[];
+  updateImportedFileStatus: (fileId: string, status: 'open' | 'closed') => Promise<{ success: boolean; error?: string }>;
   auditLogs: AuditLog[];
   branches: Branch[];
   settings: AppSettings;
@@ -250,6 +252,7 @@ interface AppContextType {
     resolutionNotes?: string,
     compensation?: { type: CompensationType; details: string }
   ) => Promise<boolean>;
+  updateProblemDetails: (problemId: string, details: string, resolutionNotes?: string) => Promise<boolean>;
   confirmCompensationExecuted: (
     problemId: string,
     appliedOrderNumber?: string,
@@ -510,7 +513,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         cutoffDate.setDate(cutoffDate.getDate() - Math.max(0, settings.callCenterDelayDays ?? 5));
         const cutoffIso = localDateIso(cutoffDate);
         const oldUntouched = oList.filter((order) =>
-          order.orderDate < cutoffIso && order.status === 'pending' && !calledOrderIds.has(order.id)
+          order.orderDate < cutoffIso &&
+          order.status === 'pending' &&
+          localDateIso(order.createdAt) !== todayIso &&
+          !calledOrderIds.has(order.id)
         );
         if (oldUntouched.length > 0) {
           const ids = oldUntouched.map((order) => order.id);
@@ -540,6 +546,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           filesData.map((f: any) => ({
             id: f.id,
             fileName: f.file_name,
+            shiftDate: f.shift_date || f.upload_date || f.created_at?.slice(0, 10),
+            uploadDate: f.upload_date || f.created_at?.slice(0, 10),
+            status: f.status === 'closed' ? 'closed' : 'open',
+            closedAt: f.closed_at || undefined,
+            closedByUserId: f.closed_by || undefined,
             importedByUserId: f.uploaded_by || '',
             importedByUserName: (f.uploaded_by && pMap.get(f.uploaded_by)) || 'مستخدم',
             totalRecords: f.total_records || 0,
@@ -1805,6 +1816,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return true;
   };
 
+  const updateProblemDetails = async (problemId: string, details: string, resolutionNotes?: string): Promise<boolean> => {
+    const previous = problems.find((p) => p.id === problemId);
+    if (!previous) return false;
+    const payload: Record<string, unknown> = { custom_details: details.trim() || 'بدون تفاصيل' };
+    if (resolutionNotes !== undefined) payload.manager_response = resolutionNotes.trim() || null;
+    const { error } = await supabase.from('problems').update(payload).eq('id', problemId);
+    if (error) {
+      if (typeof window !== 'undefined') window.alert(`تعذر حفظ تعديل الشكوى: ${error.message}`);
+      return false;
+    }
+    setProblems((prev) => prev.map((p) => p.id === problemId
+      ? { ...p, details: details.trim() || 'بدون تفاصيل', ...(resolutionNotes !== undefined ? { resolutionNotes: resolutionNotes.trim() || undefined } : {}) }
+      : p));
+    await addAuditLog('تعديل تفاصيل شكوى', 'مشاكل', `تم تعديل تفاصيل الشكوى ${problemId}`, problemId);
+    return true;
+  };
+
   const confirmCompensationExecuted = async (
     problemId: string,
     appliedOrderNumber?: string,
@@ -1991,6 +2019,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         .from('imported_files')
         .insert({
           file_name: fileName,
+          // The shift date comes from POS WORKING DATE, not the late upload day.
+          shift_date: validDrafts[0]?.orderDate || todayIso,
+          upload_date: todayIso,
+          status: 'open',
           total_records: drafts.length,
           valid_orders: validDrafts.filter((d) => !d.isVoid).length,
           void_orders: validDrafts.filter((d) => d.isVoid).length,
@@ -2213,6 +2245,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       voidCount: validDrafts.filter((draft) => draft.isVoid).length,
       readCount: drafts.length,
     };
+  };
+
+  const updateImportedFileStatus = async (fileId: string, status: 'open' | 'closed'):
+    Promise<{ success: boolean; error?: string }> => {
+    if (!currentUser || !['admin', 'manager'].includes(currentUser.role)) {
+      return { success: false, error: 'إغلاق أو إعادة فتح الشيفت متاح للمدير والأدمن فقط.' };
+    }
+    const file = importedFiles.find((item) => item.id === fileId);
+    if (!file) return { success: false, error: 'الملف غير موجود.' };
+    const now = new Date().toISOString();
+    const { error } = await supabase.from('imported_files').update({
+      status,
+      closed_at: status === 'closed' ? now : null,
+      closed_by: status === 'closed' ? currentUser.id : null,
+    }).eq('id', fileId);
+    if (error) return { success: false, error: error.message };
+    setImportedFiles((prev) => prev.map((item) => item.id === fileId
+      ? { ...item, status, closedAt: status === 'closed' ? now : undefined, closedByUserId: status === 'closed' ? currentUser.id : undefined }
+      : item));
+    await addAuditLog(status === 'closed' ? 'قفل شيفت بالملف' : 'إعادة فتح شيفت بالملف', 'ملفات',
+      `${status === 'closed' ? 'تم قفل' : 'تم إعادة فتح'} الملف ${file.fileName} (شيفت ${file.shiftDate || file.uploadDate || 'غير محدد'})`, fileId);
+    return { success: true };
   };
 
   const blockFeedbackCustomer = async (
@@ -2603,6 +2657,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         customerCalls,
         callClicks,
         importedFiles,
+        updateImportedFileStatus,
         auditLogs,
         branches,
         settings,
@@ -2639,6 +2694,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         updateAgentBranches,
         autoDistributeOrders,
         updateProblemStatus,
+        updateProblemDetails,
         confirmCompensationExecuted,
         updateVoidDetails,
         commitImportedOrders,

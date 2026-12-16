@@ -14,6 +14,7 @@ import {
   SettingsIcon,
   ClockIcon,
   CalendarIcon,
+  EditIcon,
 } from '../icons/SvgIcons';
 
 interface NavItem {
@@ -98,6 +99,11 @@ export const Sidebar: React.FC = () => {
       icon: AlertCircleIcon,
       badge: openProblemsCount > 0 ? openProblemsCount : undefined,
       badgeAlert: openProblemsCount > 0,
+    },
+    {
+      id: 'problem_edit',
+      label: 'تعديل تفاصيل الشكاوى',
+      icon: EditIcon,
     },
     {
       id: 'customers',

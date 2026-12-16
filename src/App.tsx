@@ -13,6 +13,7 @@ import { CallQueueView } from './components/queue/CallQueueView';
 import { OrdersListView } from './components/orders/OrdersListView';
 import { VoidOrdersView } from './components/voids/VoidOrdersView';
 import { ProblemManagementView } from './components/problems/ProblemManagementView';
+import { ProblemEditView } from './components/problems/ProblemEditView';
 import { CustomersView } from './components/customers/CustomersView';
 import { CustomerAssignmentView } from './components/assignment/CustomerAssignmentView';
 import { ReportsView } from './components/reports/ReportsView';
@@ -68,6 +69,8 @@ const MainLayout: React.FC = () => {
         return <VoidOrdersView />;
       case 'problems':
         return <ProblemManagementView />;
+      case 'problem_edit':
+        return <ProblemEditView />;
       case 'customers':
         return <CustomersView />;
       case 'assignment':

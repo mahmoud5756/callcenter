@@ -15,6 +15,7 @@ import {
   UtensilsIcon,
   PhoneIcon,
   EyeIcon,
+  ShieldIcon,
 } from '../icons/SvgIcons';
 import { ZeroState } from '../common/ZeroState';
 import { OrderItemsList } from '../common/OrderItemsList';
@@ -60,6 +61,9 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     triggerClickToCall,
     currentUser,
     settings,
+    blockFeedbackCustomer,
+    importedFiles,
+    updateImportedFileStatus,
   } = useApp();
 
   const handleCallAndStart = (order: Order) => {
@@ -69,9 +73,20 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     setActiveCallModalOrderId(order.id);
   };
 
+  const handleBlockCustomer = async (order: Order) => {
+    const confirmed = window.confirm(`حظر العميل ${order.customerName || order.customerPhone} من المتابعة والاتصال مستقبلاً؟`);
+    if (!confirmed) return;
+    const reason = window.prompt('سبب الحظر (مثال: إساءة أو ألفاظ غير لائقة):', 'سلوك غير لائق أثناء المكالمة')?.trim();
+    if (!reason) return;
+    const result = await blockFeedbackCustomer(order.customerPhone, order.customerName, reason);
+    if (!result.success) window.alert(result.error || 'تعذر حظر العميل');
+    else if (result.savedLocally) window.alert('تم الحظر في الجلسة الحالية فقط؛ شغّل db/feedback_blocklist.sql لحفظه في Supabase.');
+  };
+
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('pending_all');
   const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [fileFilter, setFileFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [sortMode, setSortMode] = useState<'algorithm' | 'time' | 'amount'>('algorithm');
   const [viewLayout, setViewLayout] = useState<'cards' | 'table'>('cards');
@@ -97,11 +112,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
       window.removeEventListener('focus', refreshToday);
     };
   }, []);
-  const delayedQueueStartIso = useMemo(() => {
-    const start = new Date(`${todayIso}T00:00:00`);
-    start.setDate(start.getDate() - Math.max(0, settings.callCenterDelayDays ?? 5));
-    return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
-  }, [todayIso, settings.callCenterDelayDays]);
+  const localDateIso = (value: string) => {
+    const date = new Date(value);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
   const failedAttemptsToday = useMemo(() => new Set(customerCalls
     .filter((call) => {
       const created = new Date(call.createdAt);
@@ -109,17 +123,31 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
       return callDate === todayIso && (call.callResult === 'no_answer' || call.callResult === 'unavailable');
     })
     .map((call) => call.orderId)), [customerCalls, todayIso]);
+  const openFileIds = useMemo(
+    () => new Set(importedFiles.filter((file) => file.status !== 'closed').map((file) => file.id)),
+    [importedFiles]
+  );
+  const visibleFiles = useMemo(
+    () => importedFiles.filter((file) => file.status !== 'closed'),
+    [importedFiles]
+  );
+  const fileOptions = useMemo(
+    () => ['admin', 'manager'].includes(currentUser?.role || '') ? importedFiles : visibleFiles,
+    [currentUser?.role, importedFiles, visibleFiles]
+  );
   const scopedActionableOrders = useMemo(
     () =>
       orders.filter(
         (order) =>
           !failedAttemptsToday.has(order.id) &&
           !order.phoneInvalid && // number was marked "not this customer's" (ماطلبتش) - never call it
+          (!order.importedFileId || openFileIds.has(order.importedFileId)) &&
+          (fileFilter === 'all' || order.importedFileId === fileFilter) &&
           (scope === 'today'
-            ? order.orderDate >= delayedQueueStartIso && order.orderDate <= todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
+            ? (order.orderDate === todayIso || localDateIso(order.createdAt) === todayIso) && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
             : order.orderDate < todayIso && order.status === 'callback_requested')
       ),
-    [orders, todayIso, delayedQueueStartIso, scope, failedAttemptsToday]
+    [orders, todayIso, scope, failedAttemptsToday, openFileIds, fileFilter]
   );
 
   const branches = useMemo(() => {
@@ -164,12 +192,12 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     }
 
     return result;
-  }, [scopedActionableOrders, searchTerm, statusFilter, branchFilter, priorityFilter, sortMode]);
+  }, [scopedActionableOrders, searchTerm, statusFilter, branchFilter, fileFilter, priorityFilter, sortMode]);
 
   useEffect(() => {
     setVisibleCount(QUEUE_BATCH_SIZE);
     setIsLoadingMore(false);
-  }, [searchTerm, statusFilter, branchFilter, priorityFilter, sortMode, scope]);
+  }, [searchTerm, statusFilter, branchFilter, fileFilter, priorityFilter, sortMode, scope]);
 
   const visibleOrders = filteredOrders.slice(0, visibleCount);
   const loadMore = () => {
@@ -199,7 +227,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     return scope === 'today' ? (
       <ZeroState
         title="طابور المكالمات الأساسي فارغ حالياً"
-        description="يعرض هذا الطابور الطلبات ضمن فترة تأخير تقارير الكول سنتر التي لم تتم محاولة الاتصال بها أو طلبت معاودة الاتصال."
+        description="يعرض هذا الطابور أوردرات الشيفت الحالي، وأي ملف تم رفعه اليوم حتى لو كان تاريخ الشيفت أقدم."
         actionText="رفع تقرير طلبات POS اليوم"
       />
     ) : (
@@ -353,12 +381,45 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               </select>
             )}
 
-            {(searchTerm || statusFilter !== 'all' || branchFilter !== 'all' || priorityFilter !== 'all') && (
+            {fileOptions.length > 0 && (
+              <div className="flex items-center gap-1">
+                <select
+                  value={fileFilter}
+                  onChange={(e) => setFileFilter(e.target.value)}
+                  className="max-w-[260px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-red-500/20"
+                  title="اختيار ملف الشيفت"
+                >
+                  <option value="all">كل ملفات الشيفت المفتوحة</option>
+                  {fileOptions.map((file) => (
+                    <option key={file.id} value={file.id}>
+                      {file.fileName} — شيفت {file.shiftDate || file.uploadDate || 'غير محدد'}{file.status === 'closed' ? ' (مقفول)' : ''}
+                    </option>
+                  ))}
+                </select>
+                {fileFilter !== 'all' && ['admin', 'manager'].includes(currentUser?.role || '') && (() => {
+                  const file = importedFiles.find((item) => item.id === fileFilter);
+                  if (!file) return null;
+                  const nextStatus = file.status === 'closed' ? 'open' : 'closed';
+                  return <button type="button" onClick={async () => {
+                    const ok = window.confirm(`${nextStatus === 'closed' ? 'قفل' : 'إعادة فتح'} الملف ${file.fileName}؟`);
+                    if (!ok) return;
+                    const result = await updateImportedFileStatus(file.id, nextStatus);
+                    if (!result.success) window.alert(result.error || 'تعذر تحديث حالة الملف');
+                    else if (nextStatus === 'closed') setFileFilter('all');
+                  }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-700">
+                    {nextStatus === 'closed' ? 'قفل الملف' : 'إعادة فتح'}
+                  </button>;
+                })()}
+              </div>
+            )}
+
+            {(searchTerm || statusFilter !== 'all' || branchFilter !== 'all' || fileFilter !== 'all' || priorityFilter !== 'all') && (
               <button
                 onClick={() => {
                   setSearchTerm('');
                   setStatusFilter('all');
                   setBranchFilter('all');
+                  setFileFilter('all');
                   setPriorityFilter('all');
                 }}
                 className="px-2.5 py-1 text-xs font-bold text-red-600 hover:text-red-800 transition-colors cursor-pointer"
@@ -567,6 +628,15 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
 
                     <button
                       type="button"
+                      onClick={() => handleBlockCustomer(order)}
+                      className="p-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 transition-colors cursor-pointer shrink-0"
+                      title="حظر العميل من المتابعة والاتصال مستقبلاً"
+                    >
+                      <ShieldIcon size={16} />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setActiveCallModalOrderId(order.id)}
                       disabled={Boolean(isLockedByOther)}
                       className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
@@ -681,6 +751,14 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                             >
                               <PhoneCallIcon size={13} />
                               <span>اتصال وبدء المتابعة</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleBlockCustomer(order)}
+                              className="p-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg text-2xs border border-red-200 cursor-pointer"
+                              title="حظر العميل من المتابعة والاتصال مستقبلاً"
+                            >
+                              <ShieldIcon size={13} />
                             </button>
                             <button
                               type="button"
