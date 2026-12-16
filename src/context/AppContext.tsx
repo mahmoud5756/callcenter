@@ -519,7 +519,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const cutoffDate = new Date();
         cutoffDate.setDate(cutoffDate.getDate() - Math.max(0, settings.callCenterDelayDays ?? 5));
         const cutoffIso = localDateIso(cutoffDate);
+        // A file that is still open (nobody pressed "End") keeps its orders in the queue.
+        const { data: openFileRows } = await supabase.from('imported_files').select('id').neq('status', 'closed');
+        const openFileIdSet = new Set((openFileRows || []).map((r: any) => r.id));
         const oldUntouched = oList.filter((order) =>
+          !(order.importedFileId && openFileIdSet.has(order.importedFileId)) &&
           order.orderDate < cutoffIso &&
           order.status === 'pending' &&
           localDateIso(order.createdAt) !== todayIso &&
@@ -2262,11 +2266,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateImportedFileStatus = async (fileId: string, status: 'open' | 'closed'):
     Promise<{ success: boolean; error?: string }> => {
-    if (!currentUser || !['admin', 'manager'].includes(currentUser.role)) {
-      return { success: false, error: 'إغلاق أو إعادة فتح الشيفت متاح للمدير والأدمن فقط.' };
-    }
+    if (!currentUser) return { success: false, error: 'سجّل الدخول أولاً.' };
+    const isManager = ['admin', 'manager'].includes(currentUser.role);
     const file = importedFiles.find((item) => item.id === fileId);
     if (!file) return { success: false, error: 'الملف غير موجود.' };
+    if (!isManager) {
+      // Customer service may END a shift for files that belong to their own branch(es); reopening stays with managers.
+      if (status !== 'closed') return { success: false, error: 'إعادة فتح الشيفت متاحة للمدير والأدمن فقط.' };
+      const mine = new Set((currentUser.assignedBranches || []).map((b) => b.trim()));
+      // Query the DB (not the 45-day in-memory window) so old files can be closed too.
+      const { data: branchRows } = await supabase.from('orders').select('branch_name').eq('imported_file_id', fileId).limit(2000);
+      const fileBranches = Array.from(new Set((branchRows || []).map((r: any) => String(r.branch_name || 'الرئيسي').trim())));
+      if (mine.size === 0 || fileBranches.length === 0 || fileBranches.some((b) => !mine.has(b))) {
+        return { success: false, error: 'تقدر تنهي الشيفت للملفات الخاصة بفرعك بس.' };
+      }
+    }
     const now = new Date().toISOString();
     const { error } = await supabase.from('imported_files').update({
       status,

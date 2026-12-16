@@ -24,7 +24,6 @@ import { formatItemName } from '../../services/arabicItemFixer';
 import { formatCompensationType } from '../../services/compensationHelpers';
 import { findReplacementOrder } from '../../services/archiveRules';
 import { LoadingState } from '../common/LoadingState';
-import { isActivationLive } from '../../services/queueActivations';
 
 const QUEUE_BATCH_SIZE = 24;
 
@@ -65,7 +64,6 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     blockFeedbackCustomer,
     importedFiles,
     updateImportedFileStatus,
-    queueActivations,
   } = useApp();
 
   const handleCallAndStart = (order: Order) => {
@@ -129,18 +127,30 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     () => new Set(importedFiles.filter((file) => file.status !== 'closed').map((file) => file.id)),
     [importedFiles]
   );
-  const liveActivations = useMemo(
-    () => queueActivations.filter((activation) => isActivationLive(activation)),
-    [queueActivations]
-  );
   const visibleFiles = useMemo(
     () => importedFiles.filter((file) => file.status !== 'closed'),
     [importedFiles]
   );
-  const fileOptions = useMemo(
-    () => ['admin', 'manager'].includes(currentUser?.role || '') ? importedFiles : visibleFiles,
-    [currentUser?.role, importedFiles, visibleFiles]
-  );
+  const fileBranchMap = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    allOrders.forEach((o) => {
+      if (!o.importedFileId) return;
+      (m.get(o.importedFileId) || m.set(o.importedFileId, new Set()).get(o.importedFileId)!).add((o.branchName || 'الرئيسي').trim());
+    });
+    return m;
+  }, [allOrders]);
+  const fileOptions = useMemo(() => {
+    const isManager = ['admin', 'manager'].includes(currentUser?.role || '');
+    const mine = new Set((currentUser?.assignedBranches || []).map((b) => b.trim()));
+    // Old files with no orders in memory (older than the loaded window) stay listed so they can still be ended.
+    const base = isManager ? importedFiles : visibleFiles.filter((f) => {
+      const br = fileBranchMap.get(f.id);
+      return !br || Array.from(br).every((b) => mine.has(b));
+    });
+    return [...base].sort((a, b) =>
+      Number(a.status === 'closed') - Number(b.status === 'closed') ||
+      String(b.shiftDate || '').localeCompare(String(a.shiftDate || '')));
+  }, [currentUser?.role, currentUser?.assignedBranches, importedFiles, visibleFiles, fileBranchMap]);
   const scopedActionableOrders = useMemo(
     () =>
       orders.filter(
@@ -148,18 +158,14 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           !failedAttemptsToday.has(order.id) &&
           !order.phoneInvalid && // number was marked "not this customer's" (ماطلبتش) - never call it
           (!order.importedFileId || openFileIds.has(order.importedFileId)) &&
-          (!order.importedFileId || liveActivations.length === 0 || liveActivations.some((activation) =>
-            activation.importedFileId === order.importedFileId &&
-            (!activation.branchName || activation.branchName === order.branchName) &&
-            (!activation.allowedUserIds.length || Boolean(currentUser?.id && activation.allowedUserIds.includes(currentUser.id))) &&
-            activation.allowedStatuses.includes(order.status)
-          )) &&
           (fileFilter === 'all' || order.importedFileId === fileFilter) &&
           (scope === 'today'
-            ? (order.orderDate === todayIso || localDateIso(order.createdAt) === todayIso) && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
+            ? // Orders of an open file stay in the queue until someone presses "End shift", whatever the date.
+              (order.importedFileId ? true : (order.orderDate === todayIso || localDateIso(order.createdAt) === todayIso)) &&
+              ['pending', 'in_progress', 'callback_requested'].includes(order.status)
             : order.orderDate < todayIso && order.status === 'callback_requested')
       ),
-    [orders, todayIso, scope, failedAttemptsToday, openFileIds, fileFilter, liveActivations, currentUser?.id]
+    [orders, todayIso, scope, failedAttemptsToday, openFileIds, fileFilter]
   );
 
   const branches = useMemo(() => {
@@ -405,22 +411,23 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                   <option value="all">كل ملفات الشيفت المفتوحة</option>
                   {fileOptions.map((file) => (
                     <option key={file.id} value={file.id}>
-                      {file.fileName} — شيفت {file.shiftDate || file.uploadDate || 'غير محدد'}{file.status === 'closed' ? ' (مقفول)' : ''}
+                      {Array.from(fileBranchMap.get(file.id) || []).join('، ') || file.fileName} — شيفت {file.shiftDate || file.uploadDate || 'غير محدد'}{file.status === 'closed' ? ' (مقفول)' : ''}
                     </option>
                   ))}
                 </select>
-                {fileFilter !== 'all' && ['admin', 'manager'].includes(currentUser?.role || '') && (() => {
+                {fileFilter !== 'all' && (() => {
                   const file = importedFiles.find((item) => item.id === fileFilter);
                   if (!file) return null;
                   const nextStatus = file.status === 'closed' ? 'open' : 'closed';
+                  if (nextStatus === 'open' && !['admin', 'manager'].includes(currentUser?.role || '')) return null;
                   return <button type="button" onClick={async () => {
-                    const ok = window.confirm(`${nextStatus === 'closed' ? 'قفل' : 'إعادة فتح'} الملف ${file.fileName}؟`);
+                    const ok = window.confirm(nextStatus === 'closed' ? `إنهاء الشيفت؟ الملف ${file.fileName} هيتشال من الطابور.` : `إعادة فتح الملف ${file.fileName}؟`);
                     if (!ok) return;
                     const result = await updateImportedFileStatus(file.id, nextStatus);
                     if (!result.success) window.alert(result.error || 'تعذر تحديث حالة الملف');
                     else if (nextStatus === 'closed') setFileFilter('all');
                   }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-700">
-                    {nextStatus === 'closed' ? 'قفل الملف' : 'إعادة فتح'}
+                    {nextStatus === 'closed' ? 'إنهاء الشيفت' : 'إعادة فتح'}
                   </button>;
                 })()}
               </div>
