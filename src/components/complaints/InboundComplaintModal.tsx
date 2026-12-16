@@ -27,7 +27,7 @@ const digitsOnly = (v: string): string =>
 type CustomerMode = 'existing' | 'new';
 
 export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
-  const { allOrders, problems, logInboundComplaint, logInboundFeedback } = useApp();
+  const { allOrders, problems, logInboundComplaint, logInboundFeedback, logGuestFeedback } = useApp();
   const compCatalog = useCompensationOptions();
 
   const [kind, setKind] = useState<'complaint' | 'positive'>('complaint');
@@ -47,6 +47,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [savedLocally, setSavedLocally] = useState(false);
 
   // Reset everything each time the modal is opened
   useEffect(() => {
@@ -66,6 +67,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
       setSaving(false);
       setError('');
       setDone(false);
+      setSavedLocally(false);
     }
   }, [open]);
 
@@ -102,22 +104,26 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
     customerMode === 'existing' ? Boolean(selected) : digitsOnly(guestPhone).length >= 6;
   const isPositive = kind === 'positive';
   const canSave = isPositive
-    ? Boolean(customerMode === 'existing' && selected && details.trim().length >= 3) && !saving
+    ? Boolean(hasCustomer && details.trim().length >= 3) && !saving
     : Boolean(hasCustomer && items.length > 0 && details.trim().length >= 3) && !saving;
 
   const handleSave = async () => {
     if (!canSave) return;
     setSaving(true);
     setError('');
-    if (isPositive && selected) {
-      const r = await logInboundFeedback(selected.id, { notes: details });
+    if (isPositive) {
+      const r = customerMode === 'existing' && selected
+        ? await logInboundFeedback(selected.id, { notes: details })
+        : await logGuestFeedback({ phone: guestPhone, name: guestName, branch: guestBranch, notes: details });
       setSaving(false);
       if (!r.success) {
         setError(r.error || 'تعذر حفظ الفيدباك، حاول مرة أخرى');
         return;
       }
+      const local = Boolean((r as { savedLocally?: boolean }).savedLocally);
+      setSavedLocally(local);
       setDone(true);
-      setTimeout(onClose, 1200);
+      setTimeout(onClose, local ? 3500 : 1200);
       return;
     }
     const comp = resolveCompensation(compChoice, compCatalog);
@@ -187,7 +193,11 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
             <p className="font-bold text-slate-900">{isPositive ? 'تم تسجيل الفيدباك الإيجابي' : 'تم تسجيل الشكوى'}</p>
             <p className="text-xs text-slate-500">
               {isPositive
-                ? 'اتسجل في سجل المكالمات كمكالمة «تمام».'
+                ? savedLocally
+                  ? 'اتسجل في الجلسة دي بس: شغّل db/inbound_feedback.sql في Supabase عشان يتحفظ.'
+                  : customerMode === 'new'
+                  ? 'اتسجل في ملف العميل كفيدباك إيجابي.'
+                  : 'اتسجل في سجل المكالمات كمكالمة «تمام».'
                 : mode === 'escalated'
                 ? 'ظهرت فوراً في تذاكر المشاكل عند الإدارة.'
                 : 'اتسجلت كمشكلة اتحلّت أثناء المكالمة.'}
@@ -202,7 +212,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
               <button type="button" onClick={() => setKind('complaint')} className={tabCls(!isPositive)}>شكوى</button>
               <button
                 type="button"
-                onClick={() => { setKind('positive'); setCustomerMode('existing'); }}
+                onClick={() => setKind('positive')}
                 className={`rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer transition-colors ${isPositive ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
               >
                 فيدباك إيجابي
@@ -216,7 +226,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
                 <button type="button" onClick={() => setCustomerMode('existing')} className={tabCls(customerMode === 'existing')}>
                   عميل عنده أوردر (بحث)
                 </button>
-                <button type="button" disabled={isPositive} onClick={() => setCustomerMode('new')} className={`${tabCls(customerMode === 'new')} disabled:opacity-40 disabled:cursor-not-allowed`} title={isPositive ? 'الفيدباك الإيجابي لازم يتربط بأوردر' : undefined}>
+                <button type="button" onClick={() => setCustomerMode('new')} className={tabCls(customerMode === 'new')}>
                   + عميل جديد (مش مسجل)
                 </button>
               </div>

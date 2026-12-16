@@ -27,6 +27,7 @@ import {
   Branch,
   PhoneCorrection,
   FeedbackBlockEntry,
+  InboundFeedback,
   PhoneErrorReason,
 } from '../types';
 import {
@@ -113,6 +114,16 @@ const transformBlockFromDb = (row: any): FeedbackBlockEntry => ({
   createdAt: row.created_at || new Date().toISOString(),
 });
 
+const transformInboundFeedbackFromDb = (row: any): InboundFeedback => ({
+  id: row.id,
+  phone: row.phone,
+  customerName: row.customer_name || '',
+  branchName: row.branch_name || '',
+  notes: row.notes || '',
+  agentName: row.agent_name || 'مستخدم',
+  createdAt: row.created_at || new Date().toISOString(),
+});
+
 const isCompensationEntitlement = (type?: CompensationType) => Boolean(type && type !== 'verbal_apology');
 
 interface AppContextType {
@@ -127,6 +138,9 @@ interface AppContextType {
   problems: Problem[];
   phoneCorrections: PhoneCorrection[];
   feedbackBlocklist: FeedbackBlockEntry[];
+  /** Positive feedback from callers without any order (guests). */
+  inboundFeedback: InboundFeedback[];
+  logGuestFeedback: (data: { phone: string; name?: string; branch?: string; notes: string }) => Promise<{ success: boolean; error?: string; savedLocally?: boolean }>;
   /** Adds a customer to the feedback blocklist. savedLocally = table missing, applies to this session only. */
   blockFeedbackCustomer: (phone: string, name?: string, reason?: string) => Promise<{ success: boolean; error?: string; savedLocally?: boolean }>;
   unblockFeedbackCustomer: (id: string) => Promise<{ success: boolean; error?: string }>;
@@ -271,6 +285,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [rawOrders, setAllOrders] = useState<Order[]>([]);
   const [phoneCorrections, setPhoneCorrections] = useState<PhoneCorrection[]>([]);
   const [feedbackBlocklist, setFeedbackBlocklist] = useState<FeedbackBlockEntry[]>([]);
+  const [inboundFeedback, setInboundFeedback] = useState<InboundFeedback[]>([]);
   const allOrders = useMemo(() => applyPhoneCorrections(rawOrders, phoneCorrections), [rawOrders, phoneCorrections]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [customerCalls, setCustomerCalls] = useState<CustomerCall[]>([]);
@@ -434,6 +449,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       } catch (e) {
         console.warn('Could not fetch feedback_blocklist:', e);
       }
+      // Guest positive feedback (table may not exist until db/inbound_feedback.sql is run)
+      try {
+        const { data: fbData, error: fbErr } = await fetchAllRows(() =>
+          supabase.from('inbound_feedback').select('*').order('created_at', { ascending: false }).order('id', { ascending: true })
+        );
+        if (fbErr) console.warn('Could not fetch inbound_feedback (run db/inbound_feedback.sql):', fbErr.message);
+        else {
+          const saved = fbData.map(transformInboundFeedbackFromDb);
+          setInboundFeedback((prev) => [...prev.filter((f) => f.id.startsWith('local-')), ...saved]);
+        }
+      } catch (e) {
+        console.warn('Could not fetch inbound_feedback:', e);
+      }
       const takerFallback = new Map<string, string>();
       correctionList.forEach((c) => { if (c.orderId && c.takerName) takerFallback.set(c.orderId, c.takerName); });
 
@@ -527,6 +555,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setAllOrders([]);
     setPhoneCorrections([]);
     setFeedbackBlocklist([]);
+    setInboundFeedback([]);
     setProblems([]);
     setCustomerCalls([]);
     setCallClicks([]);
@@ -2096,6 +2125,42 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return { success: true };
   };
 
+  const logGuestFeedback = async (
+    data: { phone: string; name?: string; branch?: string; notes: string }
+  ): Promise<{ success: boolean; error?: string; savedLocally?: boolean }> => {
+    const phone = normalizePhoneNumber(data.phone) || data.phone.replace(/\D/g, '');
+    if (phone.length < 6) return { success: false, error: 'اكتب رقم تليفون العميل' };
+    if (data.notes.trim().length < 3) return { success: false, error: 'اكتب رأي العميل' };
+    const base = {
+      phone,
+      customerName: (data.name || '').trim() || 'عميل غير مسجل',
+      branchName: (data.branch || '').trim(),
+      notes: data.notes.trim(),
+      agentName: currentUser?.name || 'مستخدم',
+      createdAt: new Date().toISOString(),
+    };
+    let entry: InboundFeedback = { id: `local-${Date.now()}`, ...base };
+    let savedLocally = false;
+    try {
+      const { data: row, error } = await supabase
+        .from('inbound_feedback')
+        .insert({ phone, customer_name: base.customerName, branch_name: base.branchName, notes: base.notes, agent_id: currentUser?.id || null, agent_name: base.agentName })
+        .select('*')
+        .single();
+      if (error) {
+        console.warn('Could not save guest feedback (run db/inbound_feedback.sql):', error.message);
+        savedLocally = true;
+      } else if (row) {
+        entry = transformInboundFeedbackFromDb(row);
+      }
+    } catch (e) {
+      console.warn('Could not save guest feedback:', e);
+      savedLocally = true;
+    }
+    setInboundFeedback((prev) => [entry, ...prev]);
+    return { success: true, savedLocally };
+  };
+
   const logInboundFeedback = async (
     orderId: string,
     data: { notes: string }
@@ -2424,6 +2489,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         submitCallResult,
         logInboundComplaint,
         logInboundFeedback,
+        inboundFeedback,
+        logGuestFeedback,
         feedbackBlocklist,
         blockFeedbackCustomer,
         unblockFeedbackCustomer,

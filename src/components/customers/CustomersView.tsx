@@ -5,7 +5,7 @@ import { PhoneNumber } from '../common/PhoneNumber';
 import { STATUS_LABEL, SOURCE_LABEL, noDetails, download, problemRow, HEAD } from '../reports/ProblemReports';
 import { normalizePhoneNumber } from '../../services/algorithms';
 import { formatProblemType } from '../../services/problemLabels';
-import { Order, CustomerCall, Problem } from '../../types';
+import { Order, CustomerCall, Problem, InboundFeedback } from '../../types';
 
 interface CustomerProfile {
   key: string;
@@ -13,6 +13,7 @@ interface CustomerProfile {
   phone: string;
   orders: Order[];
   calls: CustomerCall[];
+  feedback: InboundFeedback[];
   problems: Problem[];
   restaurant: number;
   callCenter: number;
@@ -27,7 +28,7 @@ const CALL_LABEL: Record<string, string> = { tamam: 'تمام', problem: 'مشك
 const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '-');
 
 export const CustomersView: React.FC = () => {
-  const { allOrders, customerCalls, problems, setActiveCallModalOrderId, currentUser, feedbackBlocklist, blockFeedbackCustomer, unblockFeedbackCustomer } = useApp();
+  const { allOrders, customerCalls, problems, setActiveCallModalOrderId, currentUser, inboundFeedback, feedbackBlocklist, blockFeedbackCustomer, unblockFeedbackCustomer } = useApp();
   const canManageBlock = currentUser?.role === 'admin' || currentUser?.role === 'manager';
   const [blockMsg, setBlockMsg] = useState('');
   const [newBlock, setNewBlock] = useState({ phone: '', name: '', reason: '' });
@@ -49,7 +50,7 @@ export const CustomersView: React.FC = () => {
     const map = new Map<string, CustomerProfile>();
     const get = (phone: string, name: string) => {
       const key = normalizePhoneNumber(phone) || phone;
-      if (!map.has(key)) map.set(key, { key, name, phone, orders: [], calls: [], problems: [], restaurant: 0, callCenter: 0, totalSpent: 0, openProblems: 0, problemRate: 0, tags: [] });
+      if (!map.has(key)) map.set(key, { key, name, phone, orders: [], calls: [], feedback: [], problems: [], restaurant: 0, callCenter: 0, totalSpent: 0, openProblems: 0, problemRate: 0, tags: [] });
       return map.get(key)!;
     };
     // An order whose number was marked "not this customer's" must not show up on the card of whoever owns that number
@@ -57,6 +58,7 @@ export const CustomersView: React.FC = () => {
     allOrders.forEach((o) => { if (o.phoneInvalid) return; const c = get(o.customerPhone, o.customerName); c.orders.push(o); if (!o.isVoid) c.totalSpent += o.totalAmount; });
     customerCalls.forEach((x) => { if (!invalidOrderIds.has(x.orderId)) get(x.customerPhone, x.customerName).calls.push(x); });
     problems.forEach((p) => { if (!p.customerPhoneInvalid) get(p.customerPhone, p.customerName).problems.push(p); });
+    inboundFeedback.forEach((f) => get(f.phone, f.customerName).feedback.push(f));
     return Array.from(map.values()).map((c) => {
       c.openProblems = c.problems.filter((p) => !['resolved', 'closed', 'compensated', 'resolved_on_call'].includes(p.status)).length;
       c.restaurant = c.problems.filter((p) => p.source === 'restaurant').length;
@@ -71,7 +73,7 @@ export const CustomersView: React.FC = () => {
       if (c.problems.some((p) => p.status === 'pending_compensation')) c.tags.push('تعويض معلّق');
       return c;
     }).sort((a, b) => b.openProblems - a.openProblems || b.orders.length - a.orders.length);
-  }, [allOrders, customerCalls, problems]);
+  }, [allOrders, customerCalls, problems, inboundFeedback]);
 
   const filtered = customers.filter((c) => {
     const q = query.trim();
@@ -86,11 +88,12 @@ export const CustomersView: React.FC = () => {
     return [
       ...selected.orders.map((o) => ({ at: o.createdAt, type: 'طلب', text: `طلب #${o.orderNumber} - ${o.branchName} - ${o.totalAmount} ج${o.isVoid ? ' (فويد)' : ''}` })),
       ...selected.calls.map((x) => ({ at: x.createdAt, type: 'مكالمة', text: `${x.userName}: ${CALL_LABEL[x.callResult] || x.callResult}${x.notes ? ' - ' + x.notes : ''}` })),
+      ...selected.feedback.map((f) => ({ at: f.createdAt, type: 'فيدباك', text: `${f.agentName}: فيدباك إيجابي - ${f.notes}${f.branchName ? ` (فرع ${f.branchName})` : ''}` })),
       ...selected.problems.map((p) => ({ at: p.createdAt, type: 'مشكلة', text: `${SOURCE_LABEL[p.source] || ''} - ${formatProblemType(p.type)} (${STATUS_LABEL[p.status] || p.status})${noDetails(p.details) ? ' - ' + p.details : ''}` })),
     ].sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   }, [selected]);
 
-  const badge = { 'طلب': 'bg-blue-100 text-blue-700', 'مكالمة': 'bg-green-100 text-green-700', 'مشكلة': 'bg-red-100 text-red-700' } as Record<string, string>;
+  const badge = { 'طلب': 'bg-blue-100 text-blue-700', 'مكالمة': 'bg-green-100 text-green-700', 'مشكلة': 'bg-red-100 text-red-700', 'فيدباك': 'bg-emerald-100 text-emerald-700' } as Record<string, string>;
 
   return (
     <div className="space-y-4">

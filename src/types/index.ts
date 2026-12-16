@@ -201,6 +201,17 @@ export type ProblemStatus =
   | 'resolved'
   | 'closed';
 
+/** Positive feedback from a caller who has no order in the system (guest). */
+export interface InboundFeedback {
+  id: string;
+  phone: string;
+  customerName: string;
+  branchName: string;
+  notes: string;
+  agentName: string;
+  createdAt: string;
+}
+
 /** A customer we never take feedback from (matched by normalized phone number). */
 export interface FeedbackBlockEntry {
   id: string;
