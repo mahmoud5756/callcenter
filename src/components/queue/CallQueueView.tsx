@@ -309,6 +309,39 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
 
   return (
     <div className="space-y-6">
+      {/* Open shifts: one row per uploaded file, with an always-visible "End shift" button */}
+      {visibleFiles.length > 0 && (
+        <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-4 space-y-2">
+          <div className="text-xs font-black text-slate-500">الشيفتات المفتوحة ({visibleFiles.length})</div>
+          <div className="flex flex-wrap gap-2">
+            {[...visibleFiles]
+              .sort((a, b) => String(b.shiftDate || '').localeCompare(String(a.shiftDate || '')))
+              .map((file) => {
+                const canEnd = ['admin', 'manager'].includes(currentUser?.role || '') || fileOptions.some((f) => f.id === file.id);
+                const label = Array.from(fileBranchMap.get(file.id) || []).join('، ') || file.fileName;
+                return (
+                  <div key={file.id} className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-2xl bg-slate-50 border border-slate-200">
+                    <button type="button" onClick={() => setFileFilter(fileFilter === file.id ? 'all' : file.id)}
+                      className={`text-xs font-bold ${fileFilter === file.id ? 'text-red-600' : 'text-slate-700'}`} title="عرض أوردرات هذا الشيفت فقط">
+                      {label} — {file.shiftDate || file.uploadDate || 'غير محدد'}
+                    </button>
+                    {canEnd && (
+                      <button type="button" onClick={async () => {
+                        if (!window.confirm(`إنهاء الشيفت؟ ${label} (${file.shiftDate || ''}) هيتشال من الطابور.`)) return;
+                        const result = await updateImportedFileStatus(file.id, 'closed');
+                        if (!result.success) window.alert(result.error || 'تعذر إنهاء الشيفت');
+                        else if (fileFilter === file.id) setFileFilter('all');
+                      }} className="px-2.5 py-1 rounded-xl bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-700">
+                        إنهاء الشيفت
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
       {/* Top Filter and Search Bar */}
       <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-5 space-y-4">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">

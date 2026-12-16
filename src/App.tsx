@@ -10,7 +10,6 @@ import { CustomerCallModal } from './components/calls/CustomerCallModal';
 import { InboundComplaintModal } from './components/complaints/InboundComplaintModal';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { CallQueueView } from './components/queue/CallQueueView';
-import { QueueActivationManagementView } from './components/queue/QueueActivationManagementView';
 import { OrdersListView } from './components/orders/OrdersListView';
 import { VoidOrdersView } from './components/voids/VoidOrdersView';
 import { ProblemManagementView } from './components/problems/ProblemManagementView';
@@ -62,8 +61,6 @@ const MainLayout: React.FC = () => {
         return <DashboardView />;
       case 'queue':
         return <CallQueueView scope="today" />;
-      case 'queue_management':
-        return <QueueActivationManagementView />;
       case 'previous_pending':
         return <CallQueueView scope="previous" />;
       case 'orders':

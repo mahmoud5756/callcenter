@@ -305,23 +305,6 @@ export interface ImportedFile {
   importedAt: string;
 }
 
-export type QueueActivationMode = 'auto' | 'manual' | 'stopped';
-
-export interface QueueFileActivation {
-  id: string;
-  importedFileId: string;
-  branchName?: string;
-  mode: QueueActivationMode;
-  startedAt: string;
-  endedAt?: string;
-  activatedBy?: string;
-  allowedStatuses: OrderStatus[];
-  allowedUserIds: string[];
-  priority: number;
-  durationMinutes?: number;
-  createdAt: string;
-}
-
 export interface AuditLog {
   id: string;
   userId: string;

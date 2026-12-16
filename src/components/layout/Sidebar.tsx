@@ -76,12 +76,6 @@ export const Sidebar: React.FC = () => {
       badgeAlert: pendingCallsCount > 0,
     },
     {
-      id: 'queue_management',
-      label: 'إدارة تفعيلات الشيفتات',
-      icon: SettingsIcon,
-      roles: ['admin', 'manager'],
-    },
-    {
       id: 'previous_pending',
       label: 'متابعة الطلبات السابقة',
       icon: ClockIcon,
