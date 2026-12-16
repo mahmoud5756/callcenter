@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { ImportedFile, Order } from '../../types';
+import { confirmDialog, alertDialog } from '../../services/dialogs';
 
 type Tab = 'open' | 'closed';
 
@@ -51,25 +52,25 @@ export const ShiftFilesView: React.FC = () => {
   const closedCount = importedFiles.length - openCount;
 
   const endShift = async (f: ImportedFile, label: string) => {
-    if (!window.confirm(`إنهاء الشيفت؟ ${label} (${f.shiftDate || ''}) هيتشال من الطابور.`)) return;
+    if (!await confirmDialog(`إنهاء الشيفت؟ ${label} (${f.shiftDate || ''}) هيتشال من الطابور.`)) return;
     setBusyId(f.id);
     const r = await updateImportedFileStatus(f.id, 'closed');
     setBusyId(null);
-    if (!r.success) window.alert(r.error || 'تعذر إنهاء الشيفت');
+    if (!r.success) void alertDialog(r.error || 'تعذر إنهاء الشيفت');
   };
   const reopen = async (f: ImportedFile, label: string) => {
-    if (!window.confirm(`إعادة فتح ${label} (${f.shiftDate || ''}) ورجوعه للطابور؟`)) return;
+    if (!await confirmDialog(`إعادة فتح ${label} (${f.shiftDate || ''}) ورجوعه للطابور؟`)) return;
     setBusyId(f.id);
     const r = await updateImportedFileStatus(f.id, 'open');
     setBusyId(null);
-    if (!r.success) window.alert(r.error || 'تعذر إعادة الفتح');
+    if (!r.success) void alertDialog(r.error || 'تعذر إعادة الفتح');
   };
   const remove = async (f: ImportedFile, label: string) => {
-    if (!window.confirm(`مسح الملف نهائياً؟\n${label} — شيفت ${f.shiftDate || ''}\nهيتمسح الملف وكل أوردراته. لا يمكن التراجع.`)) return;
+    if (!await confirmDialog(`مسح الملف نهائياً؟\n${label} — شيفت ${f.shiftDate || ''}\nهيتمسح الملف وكل أوردراته. لا يمكن التراجع.`)) return;
     setBusyId(f.id);
     const r = await deleteImportedFile(f.id);
     setBusyId(null);
-    if (!r.success) window.alert(r.error || 'تعذر مسح الملف');
+    if (!r.success) void alertDialog(r.error || 'تعذر مسح الملف');
   };
 
   return (

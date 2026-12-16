@@ -58,6 +58,7 @@ import {
   detectBranchAnomalies,
   normalizePhoneNumber,
 } from '../services/algorithms';
+import { alertDialog } from '../services/dialogs';
 
 // How many days of order history to keep loaded in memory. Covers today's
 // active queue plus enough lookback for the priority/repeat-customer
@@ -1529,11 +1530,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (insErr && /old_order_number|new_order_number/.test(insErr.message)) {
           // New columns not created yet - keep the problem itself, tell the user to run the SQL file
           ({ data: insRow, error: insErr } = await supabase.from('problems').insert(problemRow).select('id').single());
-          if (typeof window !== 'undefined') window.alert('تم حفظ المشكلة، لكن أرقام الأوردر القديم/الجديد لم تُحفظ. شغّل ملف db/customer_tracking.sql في Supabase.');
+          void alertDialog('تم حفظ المشكلة، لكن أرقام الأوردر القديم/الجديد لم تُحفظ. شغّل ملف db/customer_tracking.sql في Supabase.');
         }
         if (insErr) {
           console.error('Could not insert problem in DB:', insErr);
-          if (typeof window !== 'undefined') window.alert(`تعذر حفظ المشكلة في قاعدة البيانات: ${insErr.message}`);
+          void alertDialog(`تعذر حفظ المشكلة في قاعدة البيانات: ${insErr.message}`);
         } else if (insRow?.id) {
           savedProblemId = insRow.id;
           problemSaved = true;
@@ -1585,7 +1586,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             .single();
           if (corrErr) {
             console.error('Could not save phone correction:', corrErr);
-            if (typeof window !== 'undefined') window.alert('اتسجلت المشكلة، لكن تصحيح الرقم اتطبّق في الجلسة دي بس. شغّل ملف db/phone_corrections.sql في Supabase عشان يتحفظ.');
+            void alertDialog('اتسجلت المشكلة، لكن تصحيح الرقم اتطبّق في الجلسة دي بس. شغّل ملف db/phone_corrections.sql في Supabase عشان يتحفظ.');
           } else if (corrRow) {
             saved = transformPhoneCorrectionFromDb(corrRow, profilesMap);
           }
@@ -1809,7 +1810,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (error) {
       console.error('Update problem status in DB failed:', error);
       if (previous) setProblems((prev) => prev.map((p) => (p.id === problemId ? previous : p)));
-      if (typeof window !== 'undefined') window.alert(`تعذر حفظ التغيير في قاعدة البيانات: ${error.message}`);
+      void alertDialog(`تعذر حفظ التغيير في قاعدة البيانات: ${error.message}`);
       return false;
     }
 
@@ -1829,7 +1830,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (resolutionNotes !== undefined) payload.manager_response = resolutionNotes.trim() || null;
     const { error } = await supabase.from('problems').update(payload).eq('id', problemId);
     if (error) {
-      if (typeof window !== 'undefined') window.alert(`تعذر حفظ تعديل الشكوى: ${error.message}`);
+      void alertDialog(`تعذر حفظ تعديل الشكوى: ${error.message}`);
       return false;
     }
     setProblems((prev) => prev.map((p) => p.id === problemId

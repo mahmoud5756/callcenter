@@ -6,6 +6,7 @@ import { groupProblems } from '../../services/problemGroups';
 import { denialStatsByTaker } from '../../services/phoneCorrections';
 import { downloadStructuredReport, printStructuredReport, StructuredPdfReport } from '../../services/reportPdf';
 import { SOURCE_LABEL, STATUS_LABEL, download, fmt, noDetails } from './ProblemReports';
+import { alertDialog } from '../../services/dialogs';
 
 const localDateIso = (value: Date | string) => {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -203,7 +204,7 @@ export const BranchIssuesReport: React.FC = () => {
       await downloadStructuredReport(buildPdfReport(), `branch-issues-${from}_${to}.pdf`);
     } catch (error) {
       console.error('PDF export failed', error);
-      window.alert('تعذر إنشاء ملف PDF. جرّب زر «طباعة» واختر Save as PDF.');
+      void alertDialog('تعذر إنشاء ملف PDF. جرّب زر «طباعة» واختر Save as PDF.');
     } finally {
       setPdfBusy(false);
     }

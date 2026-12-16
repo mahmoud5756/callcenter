@@ -1,4 +1,5 @@
 import type { MonthSnapshot } from '../types';
+import { alertDialog } from './dialogs';
 
 const escapeHtml = (value: unknown) =>
   String(value ?? '')
@@ -37,7 +38,7 @@ const buildHtml = (title: string, body: string, orientation: 'portrait' | 'lands
 const printDocument = (title: string, body: string, orientation: 'portrait' | 'landscape' = 'portrait') => {
   const printWindow = window.open('', '_blank', 'width=1100,height=800');
   if (!printWindow) {
-    window.alert('اسمح بفتح النوافذ المنبثقة علشان تقدر تحفظ التقرير PDF.');
+    void alertDialog('اسمح بفتح النوافذ المنبثقة علشان تقدر تحفظ التقرير PDF.');
     return;
   }
   printWindow.opener = null;

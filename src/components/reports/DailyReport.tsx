@@ -6,6 +6,7 @@ import { isSupabaseConfigured, supabase } from '../../services/supabase';
 import { DailyReportArchiveItem, DailyReportRow, DailyReportSnapshot, getDailyReportSnapshot, listDailyReportSnapshots, saveDailyReportSnapshot } from '../../services/dailyReportArchive';
 import { phoneKey } from '../../services/customerHistory';
 import { LoadingState } from '../common/LoadingState';
+import { confirmDialog } from '../../services/dialogs';
 
 interface DbOrderRow {
   id: string;
@@ -182,7 +183,7 @@ export const DailyReport: React.FC = () => {
   const snapshot = viewingSaved && savedArchive ? savedArchive.snapshot : calculated;
   const saveSnapshot = async () => {
     if (loadingOrders || ordersError) return;
-    if (savedArchive && !window.confirm(`يوجد تقرير محفوظ ليوم ${selectedDate}. هل تريد استبدال النسخة المحفوظة بالأرقام الحالية؟`)) return;
+    if (savedArchive && !await confirmDialog(`يوجد تقرير محفوظ ليوم ${selectedDate}. هل تريد استبدال النسخة المحفوظة بالأرقام الحالية؟`)) return;
     setIsSaving(true);
     setSaveMessage('');
     const result = await saveDailyReportSnapshot(calculated, currentUser?.id);

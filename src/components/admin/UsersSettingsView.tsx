@@ -13,6 +13,7 @@ import {
   AlertCircleIcon,
 } from '../icons/SvgIcons';
 import { UserRole } from '../../types';
+import { confirmDialog } from '../../services/dialogs';
 
 export const UsersSettingsView: React.FC = () => {
   const {
@@ -358,8 +359,8 @@ export const UsersSettingsView: React.FC = () => {
             </p>
             <button
               type="button"
-              onClick={() => {
-                if (window.confirm('هل أنت متأكد من رغبتك في تفريغ وتصفير جميع بيانات الأوردرات والمكالمات في قاعدة البيانات؟')) {
+              onClick={async () => {
+                if (await confirmDialog('هل أنت متأكد من رغبتك في تفريغ وتصفير جميع بيانات الأوردرات والمكالمات في قاعدة البيانات؟')) {
                   clearAllData();
                 }
               }}

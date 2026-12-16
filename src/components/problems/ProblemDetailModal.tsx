@@ -30,6 +30,7 @@ import {
   addFollowUp,
   listFollowUps,
 } from '../../services/problemFollowUps';
+import { alertDialog } from '../../services/dialogs';
 
 interface Props {
   problemId: string;
@@ -180,7 +181,7 @@ export const ProblemDetailModal: React.FC<Props> = ({ problemId, onClose, onConf
   const saveStatus = async () => {
     const isFinal = targetStatus === 'resolved' || targetStatus === 'closed';
     if (isFinal && !resolution.trim()) {
-      window.alert('اكتب تفاصيل الحل قبل الحفظ');
+      void alertDialog('اكتب تفاصيل الحل قبل الحفظ');
       return;
     }
     setStatusSaving(true);

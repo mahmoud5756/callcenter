@@ -26,6 +26,7 @@ import {
 import { formatMonthLabel } from '../../services/archiveRules';
 import { printMonthlyPerformanceReport } from '../../services/reportPdf';
 import { LoadingState } from '../common/LoadingState';
+import { confirmDialog } from '../../services/dialogs';
 
 const num = (n: number) => n.toLocaleString('en-US');
 
@@ -259,7 +260,7 @@ export const MonthlyClosingView: React.FC = () => {
     if (!preview || !currentUser) return;
     const warn = isCurrentMonth ? 'الشهر الحالي لسه مخلصش، ممكن الأرقام تتغير بعد التقفيل. ' : '';
     const again = existing ? 'الشهر ده متقفل قبل كده وهيتم استبدال الأرقام المحفوظة. ' : '';
-    if (!window.confirm(`${warn}${again}تأكيد تقفيل شهر ${formatMonthLabel(month)} وحفظ أرقامه في الأرشيف؟`)) return;
+    if (!await confirmDialog(`${warn}${again}تأكيد تقفيل شهر ${formatMonthLabel(month)} وحفظ أرقامه في الأرشيف؟`)) return;
     setBusy(true);
     try {
       await saveClosing(preview.snapshot, preview.carried, notes, currentUser);
@@ -275,7 +276,7 @@ export const MonthlyClosingView: React.FC = () => {
   };
 
   const handleReopen = async (m: string) => {
-    if (!window.confirm(`فتح شهر ${formatMonthLabel(m)} من جديد؟ هيتم حذف لقطة الأرقام المحفوظة له (بيانات الأوردرات نفسها مش هتتأثر).`)) return;
+    if (!await confirmDialog(`فتح شهر ${formatMonthLabel(m)} من جديد؟ هيتم حذف لقطة الأرقام المحفوظة له (بيانات الأوردرات نفسها مش هتتأثر).`)) return;
     try {
       await reopenMonth(m);
       await reload();

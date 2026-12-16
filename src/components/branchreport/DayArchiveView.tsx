@@ -7,6 +7,7 @@ import { fetchBranchUploads, localDateIso } from '../../services/branchDailyRepo
 import { BranchSnapshotItem, listBranchSnapshots, reopenDay } from '../../services/dailyReportArchive';
 import { printDailyFeedbackReport } from '../../services/reportPdf';
 import { supabase } from '../../services/supabase';
+import { confirmDialog } from '../../services/dialogs';
 
 const daysAgoIso = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return localDateIso(d); };
 
@@ -81,7 +82,7 @@ export const DayArchiveView: React.FC = () => {
     printDailyFeedbackReport(i.snapshot, { branch: i.branch, closed: i.status === 'closed', closedAt: i.closedAt, uploads: i.snapshot.uploads });
 
   const reopen = async (date: string, branch: string) => {
-    if (!window.confirm(`إعادة فتح يوم ${date} لفرع ${branch}؟ الموظفين هيقدروا يعدلوا فيه تاني، وهتتسجل العملية في سجل العمليات.`)) return;
+    if (!await confirmDialog(`إعادة فتح يوم ${date} لفرع ${branch}؟ الموظفين هيقدروا يعدلوا فيه تاني، وهتتسجل العملية في سجل العمليات.`)) return;
     const res = await reopenDay(date, branch);
     if (res.error) { setMessage(`تعذر إعادة الفتح: ${res.error}`); return; }
     void addAuditLog('إعادة فتح يوم', 'تقارير', `${currentUser?.name || 'مدير'} أعاد فتح يوم ${date} لفرع ${branch}`);

@@ -6,6 +6,7 @@ import {
   saveCompensationOptions,
   useCompensationOptions,
 } from '../../services/compensationCatalog';
+import { confirmDialog } from '../../services/dialogs';
 
 /** Admin-only: controls the compensation choices every agent/manager sees on every screen. */
 export const CompensationCatalogManager: React.FC = () => {
@@ -87,7 +88,7 @@ export const CompensationCatalogManager: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => { if (window.confirm('إرجاع قايمة التعويضات للوضع الافتراضي؟')) setRows(DEFAULT_COMPENSATION_OPTIONS); }}
+          onClick={async () => { if (await confirmDialog('إرجاع قايمة التعويضات للوضع الافتراضي؟')) setRows(DEFAULT_COMPENSATION_OPTIONS); }}
           className="px-3 py-2 rounded-xl text-slate-500 hover:bg-slate-100 font-bold cursor-pointer"
         >
           الافتراضي

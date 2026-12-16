@@ -6,6 +6,7 @@ import { useBranchOptions } from './useBranchOptions';
 import { computeBranchSnapshot, localDateIso } from '../../services/branchDailyReport';
 import { BranchSnapshotItem, DailyReportSnapshot, closeDay, getBranchSnapshot } from '../../services/dailyReportArchive';
 import { printDailyFeedbackReport } from '../../services/reportPdf';
+import { confirmDialog } from '../../services/dialogs';
 
 const Stat: React.FC<{ label: string; value: number; tone?: string }> = ({ label, value, tone = 'bg-slate-50 text-slate-800 border-slate-200' }) => (
   <div className={`rounded-2xl border p-4 ${tone}`}>
@@ -76,7 +77,7 @@ export const BranchReportView: React.FC = () => {
     if (!live || closed || !branch) return;
     if (date > today) { setMessage('مينفعش تقفل يوم في المستقبل.'); return; }
     const left = live.totals.remainingTotal;
-    const ok = window.confirm(
+    const ok = await confirmDialog(
       `قفل يوم ${date} لفرع ${branch}؟\nالتقرير هيتثبت ومحدش من الموظفين يقدر يعدّله بعد كده (المدير بس يقدر يعيد فتحه).` +
       (left > 0 ? `\nالمتبقي للاتصال دلوقتي: ${left} أوردر.` : '')
     );

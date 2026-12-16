@@ -24,6 +24,7 @@ import { orderIdentityKey } from '../../services/pdfParser';
 import { findReturningCustomers, ReturningCustomer } from '../../services/customerHistory';
 import { ReturningCustomersPanel } from './ReturningCustomersPanel';
 import { supabase } from '../../services/supabase';
+import { confirmDialog } from '../../services/dialogs';
 
 export const PosUploadView: React.FC = () => {
   const { commitImportedOrders, allOrders, problems, setActiveTab } = useApp();
@@ -139,7 +140,7 @@ export const PosUploadView: React.FC = () => {
           return;
         }
         const lines = prev.map((u: any) => `• ${u.branch}: ${u.file_name} (${u.uploaded_by_name || 'موظف'})`).join('\n');
-        if (!window.confirm(`فيه رفعات اترفعت النهارده لنفس الفرع:\n${lines}\n\nتكمل الرفع؟ (الأوردرات المكررة هتتتجاهل تلقائي)`)) {
+        if (!await confirmDialog(`فيه رفعات اترفعت النهارده لنفس الفرع:\n${lines}\n\nتكمل الرفع؟ (الأوردرات المكررة هتتتجاهل تلقائي)`)) {
           return;
         }
       }

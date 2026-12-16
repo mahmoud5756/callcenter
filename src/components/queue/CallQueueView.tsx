@@ -24,6 +24,7 @@ import { formatItemName } from '../../services/arabicItemFixer';
 import { formatCompensationType } from '../../services/compensationHelpers';
 import { findReplacementOrder } from '../../services/archiveRules';
 import { LoadingState } from '../common/LoadingState';
+import { confirmDialog, alertDialog, promptDialog } from '../../services/dialogs';
 
 const QUEUE_BATCH_SIZE = 24;
 
@@ -74,13 +75,13 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   };
 
   const handleBlockCustomer = async (order: Order) => {
-    const confirmed = window.confirm(`حظر العميل ${order.customerName || order.customerPhone} من المتابعة والاتصال مستقبلاً؟`);
+    const confirmed = await confirmDialog(`حظر العميل ${order.customerName || order.customerPhone} من المتابعة والاتصال مستقبلاً؟`);
     if (!confirmed) return;
-    const reason = window.prompt('سبب الحظر (مثال: إساءة أو ألفاظ غير لائقة):', 'سلوك غير لائق أثناء المكالمة')?.trim();
+    const reason = (await promptDialog('سبب الحظر (مثال: إساءة أو ألفاظ غير لائقة):', 'سلوك غير لائق أثناء المكالمة', { title: 'سبب الحظر', tone: 'danger', confirmLabel: 'حظر العميل' }))?.trim();
     if (!reason) return;
     const result = await blockFeedbackCustomer(order.customerPhone, order.customerName, reason);
-    if (!result.success) window.alert(result.error || 'تعذر حظر العميل');
-    else if (result.savedLocally) window.alert('تم الحظر في الجلسة الحالية فقط؛ شغّل db/feedback_blocklist.sql لحفظه في Supabase.');
+    if (!result.success) void alertDialog(result.error || 'تعذر حظر العميل');
+    else if (result.savedLocally) void alertDialog('تم الحظر في الجلسة الحالية فقط؛ شغّل db/feedback_blocklist.sql لحفظه في Supabase.');
   };
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -327,9 +328,9 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                     </button>
                     {canEnd && (
                       <button type="button" onClick={async () => {
-                        if (!window.confirm(`إنهاء الشيفت؟ ${label} (${file.shiftDate || ''}) هيتشال من الطابور.`)) return;
+                        if (!await confirmDialog(`إنهاء الشيفت؟ ${label} (${file.shiftDate || ''}) هيتشال من الطابور.`)) return;
                         const result = await updateImportedFileStatus(file.id, 'closed');
-                        if (!result.success) window.alert(result.error || 'تعذر إنهاء الشيفت');
+                        if (!result.success) void alertDialog(result.error || 'تعذر إنهاء الشيفت');
                         else if (fileFilter === file.id) setFileFilter('all');
                       }} className="px-2.5 py-1 rounded-xl bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-700">
                         إنهاء الشيفت
@@ -454,10 +455,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                   const nextStatus = file.status === 'closed' ? 'open' : 'closed';
                   if (nextStatus === 'open' && !['admin', 'manager'].includes(currentUser?.role || '')) return null;
                   return <button type="button" onClick={async () => {
-                    const ok = window.confirm(nextStatus === 'closed' ? `إنهاء الشيفت؟ الملف ${file.fileName} هيتشال من الطابور.` : `إعادة فتح الملف ${file.fileName}؟`);
+                    const ok = await confirmDialog(nextStatus === 'closed' ? `إنهاء الشيفت؟ الملف ${file.fileName} هيتشال من الطابور.` : `إعادة فتح الملف ${file.fileName}؟`);
                     if (!ok) return;
                     const result = await updateImportedFileStatus(file.id, nextStatus);
-                    if (!result.success) window.alert(result.error || 'تعذر تحديث حالة الملف');
+                    if (!result.success) void alertDialog(result.error || 'تعذر تحديث حالة الملف');
                     else if (nextStatus === 'closed') setFileFilter('all');
                   }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-700">
                     {nextStatus === 'closed' ? 'إنهاء الشيفت' : 'إعادة فتح'}
