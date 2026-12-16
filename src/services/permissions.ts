@@ -5,7 +5,7 @@ const TAB_ROLES: Record<string, UserRole[]> = {
   assignment: ['admin', 'manager'],
   reports: ['admin', 'manager'],
   closing: ['admin', 'manager'],
-  import: ['admin', 'manager'],
+  import: ['admin', 'manager', 'customer_service'],
   audit: ['admin'],
   settings: ['admin'],
 };

@@ -39,7 +39,8 @@ export type OrderStatus =
   | 'contacted_problem'
   | 'no_answer'
   | 'unavailable'
-  | 'callback_requested';
+  | 'callback_requested'
+  | 'not_reached';
 
 export type VoidFollowUpStatus =
   | 'pending'
@@ -83,6 +84,7 @@ export interface Order {
   assignedAt?: string;
   items: OrderItem[];
   importedFileId?: string;
+  uploadId?: string;
   createdAt: string;
   
   // Algorithmic smart fields

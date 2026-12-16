@@ -18,6 +18,8 @@ import { CustomerAssignmentView } from './components/assignment/CustomerAssignme
 import { ReportsView } from './components/reports/ReportsView';
 import { MonthlyClosingView } from './components/closing/MonthlyClosingView';
 import { PosUploadView } from './components/upload/PosUploadView';
+import { BranchReportView } from './components/branchreport/BranchReportView';
+import { DayArchiveView } from './components/branchreport/DayArchiveView';
 import { AuditLogsView } from './components/admin/AuditLogsView';
 import { UsersSettingsView } from './components/admin/UsersSettingsView';
 import { LoadingState } from './components/common/LoadingState';
@@ -76,6 +78,10 @@ const MainLayout: React.FC = () => {
         return <MonthlyClosingView />;
       case 'import':
         return <PosUploadView />;
+      case 'branchreport':
+        return <BranchReportView />;
+      case 'dayarchive':
+        return <DayArchiveView />;
       case 'audit':
         return <AuditLogsView />;
       case 'settings':

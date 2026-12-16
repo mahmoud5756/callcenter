@@ -1,3 +1,5 @@
+import { computeBranchSnapshot, localDateIso as branchLocalDateIso } from '../services/branchDailyReport';
+import { closeDay as closeBranchDay, listBranchSnapshots } from '../services/dailyReportArchive';
 import React, {
   createContext,
   useContext,
@@ -63,6 +65,11 @@ import {
 // not the always-loaded app state - see fetchData().
 const RECENT_ORDERS_WINDOW_DAYS = 45;
 
+const localDateIso = (date: Date | string = new Date()) => {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 // Supabase/PostgREST silently caps a single response at 1000 rows, so any
 // list larger than that gets truncated without an error. This pages through
 // the full result set in batches.
@@ -94,6 +101,8 @@ export type NavigationTab =
   | 'reports'
   | 'closing'
   | 'import'
+  | 'branchreport'
+  | 'dayarchive'
   | 'audit'
   | 'users'
   | 'settings';
@@ -160,6 +169,7 @@ interface AppContextType {
   // Navigation & selection
   setActiveTab: (tab: NavigationTab) => void;
   setSelectedOrderId: (orderId: string | null) => void;
+  addAuditLog: (action: string, entity: string, details: string, entityId?: string) => Promise<void>;
   setActiveCallModalOrderId: (orderId: string | null) => void;
 
   // Auth & User Management
@@ -490,6 +500,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
       if (callsData) {
         setCustomerCalls(callsData.map((row) => transformCallFromDb(row, pMap, oMap)));
+
+        // Stage 3 rule: close only older pending orders with no call record at all.
+        // A failed status sync must not erase an order that was actually attempted.
+        const calledOrderIds = new Set((callsData || []).map((row: any) => row.order_id).filter(Boolean));
+        const todayIso = localDateIso();
+        const oldUntouched = oList.filter((order) =>
+          order.orderDate < todayIso && order.status === 'pending' && !calledOrderIds.has(order.id)
+        );
+        if (oldUntouched.length > 0) {
+          const ids = oldUntouched.map((order) => order.id);
+          const { error: closeError } = await supabase
+            .from('orders')
+            .update({ status: 'not_reached' })
+            .in('id', ids)
+            .eq('status', 'not_contacted');
+          if (closeError) {
+            console.warn('Stage 3 old-order close skipped; run db/stage3_followup_rules.sql:', closeError.message);
+          } else {
+            const oldIds = new Set(ids);
+            oList.forEach((order) => { if (oldIds.has(order.id)) order.status = 'not_reached'; });
+            setAllOrders([...oList]);
+            void addAuditLog('إغلاق طلبات قديمة', 'طلبات', `تم إغلاق ${ids.length} طلب قديم لم يبدأ عليه اتصال كـ«لم يتم الوصول»`);
+          }
+        }
       }
 
       // 6. Fetch Imported Files
@@ -1932,6 +1966,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length };
     }
 
+    // Employees may only upload orders of their own branches (managers/admins: any branch).
+    if (currentUser?.role === 'customer_service') {
+      const mine = new Set((currentUser.assignedBranches || []).map((b) => b.trim()));
+      const foreign = Array.from(new Set(validDrafts.map((d) => (d.branchName || 'الرئيسي').trim()))).filter((b) => !mine.has(b));
+      if (mine.size === 0) {
+        return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length, error: 'مفيش فروع محصصة لحسابك. اطلب من المدير يحصّص لك فرع قبل الرفع.' };
+      }
+      if (foreign.length > 0) {
+        return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length, error: `الملف فيه أوردرات لفروع مش محصصة لك: ${foreign.join('، ')}. عدّل عمود الفرع أو شيل الأوردرات دي.` };
+      }
+    }
+
     const nowIso = new Date().toISOString();
     let fileId: string | null = null;
 
@@ -1954,6 +2000,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     } catch (e) {
       console.warn('Could not insert imported_file record:', e);
+    }
+
+    // 1b. Log the upload per branch (who uploaded what). Skipped silently if pos_uploads
+    // does not exist yet (SQL not run) so importing keeps working.
+    const uploadIdByBranch = new Map<string, string>();
+    try {
+      const branchCounts = new Map<string, number>();
+      validDrafts.forEach((d) => {
+        const b = (d.branchName || 'الرئيسي').trim();
+        branchCounts.set(b, (branchCounts.get(b) || 0) + 1);
+      });
+      const uploadRows = Array.from(branchCounts.entries()).map(([branch, count]) => ({
+        upload_date: todayIso,
+        branch,
+        uploaded_by: currentUser?.id || null,
+        uploaded_by_name: currentUser?.name || null,
+        file_name: fileName,
+        orders_count: count,
+      }));
+      const { data: upData, error: upErr } = await supabase.from('pos_uploads').insert(uploadRows).select('id,branch');
+      if (upErr) {
+        console.warn('pos_uploads insert failed:', upErr.message);
+        if (currentUser?.role === 'customer_service') {
+          return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length, error: `تعذر تسجيل الرفعة باسمك: ${upErr.message}` };
+        }
+      } else {
+        (upData || []).forEach((r: any) => uploadIdByBranch.set(r.branch, r.id));
+      }
+    } catch (e) {
+      console.warn('Could not log pos_uploads:', e);
     }
 
     // 2. Prepare orders payload for Supabase
@@ -1980,16 +2056,43 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         is_replacement: Boolean(draft.replacementForOrderId),
         items: draft.items || [],
         imported_file_id: fileId,
+        ...(uploadIdByBranch.size > 0
+          ? { upload_id: uploadIdByBranch.get((draft.branchName || 'الرئيسي').trim()) || null }
+          : {}),
       };
     });
 
     let insertError: string | undefined;
 
     try {
-      const { data: insertedOrders, error: insertErr } = await supabase
+      // upsert on (branch, date, number) so a row that already exists is skipped instead of failing
+      // the whole batch. Falls back to a plain insert if the unique index is not created yet.
+      let { data: insertedOrders, error: insertErr } = await supabase
         .from('orders')
-        .insert(dbRows)
+        .upsert(dbRows, { onConflict: 'branch_name,order_date,order_number', ignoreDuplicates: true })
         .select();
+      if (insertErr && /no unique or exclusion constraint/i.test(insertErr.message)) {
+        ({ data: insertedOrders, error: insertErr } = await supabase.from('orders').insert(dbRows).select());
+      }
+      if (insertErr && /orders_order_number_key/.test(insertErr.message)) {
+        insertErr = { ...insertErr, message: 'قاعدة البيانات لسه عليها قيد قديم على رقم الأوردر. شغّل ملف pos_uploads_branch_reports.sql في Supabase ثم أعد المحاولة.' } as typeof insertErr;
+      }
+
+      // Keep pos_uploads.orders_count honest (rows skipped as duplicates are not counted).
+      if (uploadIdByBranch.size > 0) {
+        const countByUpload = new Map<string, number>();
+        (insertedOrders || []).forEach((row: any) => {
+          if (row.upload_id) countByUpload.set(row.upload_id, (countByUpload.get(row.upload_id) || 0) + 1);
+        });
+        await Promise.all(
+          Array.from(uploadIdByBranch.values()).map((id) => {
+            const n = countByUpload.get(id) || 0;
+            return n > 0
+              ? supabase.from('pos_uploads').update({ orders_count: n }).eq('id', id)
+              : supabase.from('pos_uploads').delete().eq('id', id);
+          })
+        );
+      }
 
       if (insertErr) {
         console.error('Failed inserting orders into Supabase:', insertErr.message);
@@ -2059,6 +2162,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (insertError) {
       return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length, error: insertError };
     }
+
+    // Safety net: the first upload of a new day closes this branch's previous open days (last 7 days),
+    // except dates this very upload contains orders for. Runs in the background; failures are ignored.
+    void (async () => {
+      try {
+        const branches = Array.from(new Set(validDrafts.map((d) => (d.branchName || 'الرئيسي').trim())));
+        const uploadDates = new Set(validDrafts.map((d) => d.orderDate || todayIso));
+        const from = new Date();
+        from.setDate(from.getDate() - 7);
+        const fromIso = branchLocalDateIso(from);
+        for (const branch of branches) {
+          const { data: dayRows } = await supabase
+            .from('orders').select('order_date').eq('branch_name', branch)
+            .gte('order_date', fromIso).lt('order_date', todayIso).eq('is_void', false).limit(5000);
+          const dates = Array.from(new Set((dayRows || []).map((r: any) => r.order_date as string))).filter((d) => !uploadDates.has(d));
+          if (dates.length === 0) continue;
+          const closedDays = new Set((await listBranchSnapshots({ branches: [branch], from: fromIso, to: todayIso }))
+            .filter((i) => i.status === 'closed').map((i) => i.date));
+          for (const day of dates.filter((d) => !closedDays.has(d)).sort()) {
+            const snap = await computeBranchSnapshot({
+              branch, date: day, users, customerCalls, allOrders,
+              lockTimeoutMinutes: settings.agentLockTimeoutMinutes,
+            });
+            const res = await closeBranchDay(snap, branch, currentUser?.id);
+            if (!res.error) {
+              void addAuditLog('قفل يوم تلقائي', 'تقارير', `قفل تلقائي ليوم ${day} لفرع ${branch} عند أول رفع في اليوم التالي (المتبقي ${snap.totals.remainingTotal})`);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Auto day-close skipped:', e);
+      }
+    })();
 
     addAuditLog(
       'رفع ملف عملاء',
@@ -2473,6 +2609,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isLoadingData,
         isConfigured,
         setActiveTab,
+        addAuditLog,
         setSelectedOrderId,
         setActiveCallModalOrderId,
         login,

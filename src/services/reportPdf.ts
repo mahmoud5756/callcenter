@@ -162,12 +162,27 @@ export interface DailyPdfSnapshot {
   totals: { newOrders: number; uniqueCustomers: number; attemptedCalls: number; tamam: number; problems: number; noAnswer: number; unavailable: number; callbacks: number; remainingNew: number; remainingBacklog: number; remainingTotal: number; activeCalls: number };
   unassigned: { newOrders: number; backlog: number; remaining: number; activeCalls: number };
 }
-export const printDailyFeedbackReport = (snapshot: DailyPdfSnapshot) => {
+export interface DailyPdfBranchOptions {
+  branch: string;
+  closed: boolean;
+  closedAt?: string | null;
+  uploads?: Array<{ fileName: string; uploadedByName: string; ordersCount: number; createdAt: string }>;
+}
+export const printDailyFeedbackReport = (snapshot: DailyPdfSnapshot, branchOptions?: DailyPdfBranchOptions) => {
   const { date, rows, totals, unassigned } = snapshot;
+  const branchTitle = branchOptions ? ` - فرع ${escapeHtml(branchOptions.branch)}` : '';
+  const branchMeta = branchOptions
+    ? ` | الحالة: ${branchOptions.closed ? `مقفول${branchOptions.closedAt ? ' (' + escapeHtml(new Date(branchOptions.closedAt).toLocaleString('ar-EG')) + ')' : ''}` : 'مفتوح (أرقام حالية)'}`
+    : '';
+  const uploadsHtml = branchOptions
+    ? `<h2>الرفعات</h2><table><thead><tr><th>الملف</th><th>رفعه</th><th>عدد الأوردرات</th><th>الوقت</th></tr></thead><tbody>${
+        (branchOptions.uploads || []).map((u) => `<tr><td>${escapeHtml(u.fileName)}</td><td>${escapeHtml(u.uploadedByName)}</td><td>${u.ordersCount}</td><td>${escapeHtml(new Date(u.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }))}</td></tr>`).join('') || '<tr><td colspan="4">لا توجد رفعات مسجلة</td></tr>'
+      }</tbody></table>`
+    : '';
   const tableRows = rows.map((row) => `<tr><td>${escapeHtml(row.agentName)}</td><td>${row.newOrders}</td><td>${row.backlog}</td><td>${row.calls}</td><td>${row.tamam}</td><td>${row.problems}</td><td>${row.noAnswer}</td><td>${row.unavailable}</td><td>${row.callbacks}</td><td>${row.remaining}</td><td>${row.activeCalls}</td></tr>`).join('');
-  printDocument(`التقرير اليومي - ${date}`, `<h1>التقرير اليومي لمركز خدمة العملاء</h1><div class="meta">التاريخ: ${escapeHtml(date)} | المكالمات = محاولات مسجلة | لم يرد وغير متاح نتيجتان نهائيتان لمحاولة اليوم</div>
+  printDocument(`التقرير اليومي${branchTitle} - ${date}`, `<h1>التقرير اليومي لمركز خدمة العملاء${branchTitle}</h1><div class="meta">التاريخ: ${escapeHtml(date)}${branchMeta} | المكالمات = محاولات مسجلة | لم يرد وغير متاح نتيجتان نهائيتان لمحاولة اليوم</div>
     <div class="cards"><div class="card"><div class="label">طلبات جديدة اليوم</div><div class="value">${totals.newOrders}</div></div><div class="card"><div class="label">عملاء فريدون ضمن الطلبات الجديدة</div><div class="value">${totals.uniqueCustomers}</div></div><div class="card"><div class="label">محاولات الاتصال المسجلة</div><div class="value">${totals.attemptedCalls}</div></div><div class="card"><div class="label">المتبقي للاتصال فعلاً</div><div class="value">${totals.remainingTotal}</div></div><div class="card"><div class="label">متبقي من طلبات اليوم</div><div class="value">${totals.remainingNew}</div></div><div class="card"><div class="label">متبقي من أيام سابقة</div><div class="value">${totals.remainingBacklog}</div></div><div class="card"><div class="label">لم يرد</div><div class="value">${totals.noAnswer}</div></div><div class="card"><div class="label">غير متاح</div><div class="value">${totals.unavailable}</div></div></div>
-    <h2>تفصيل الموظفين</h2><table><thead><tr><th>الموظف</th><th>طلبات جديدة</th><th>قديم متبقٍ</th><th>محاولات</th><th>راضي</th><th>مشكلة</th><th>لم يرد</th><th>غير متاح</th><th>معاودة اتصال</th><th>متبقي</th><th>قيد المحاولة</th></tr></thead><tbody>${tableRows || '<tr><td colspan="11">لا توجد بيانات</td></tr>'}<tr><td>غير موزع</td><td>${unassigned.newOrders}</td><td>${unassigned.backlog}</td><td colspan="6">طلبات تحتاج توزيعاً أو استكمال إسناد</td><td>${unassigned.remaining}</td><td>${unassigned.activeCalls}</td></tr></tbody></table><div class="warning">المتبقي يشمل الطلبات غير المتصل بها وطلبات معاودة الاتصال فقط. لا يشمل «لم يرد» أو «غير متاح». الطلبات القديمة المفتوحة معروضة منفصلة عن طلبات اليوم. عدد الطلبات والعملاء الفريدين ومحاولات الاتصال مقاييس مستقلة.</div>`, 'landscape');
+    <h2>تفصيل الموظفين</h2><table><thead><tr><th>الموظف</th><th>طلبات جديدة</th><th>قديم متبقٍ</th><th>محاولات</th><th>راضي</th><th>مشكلة</th><th>لم يرد</th><th>غير متاح</th><th>معاودة اتصال</th><th>متبقي</th><th>قيد المحاولة</th></tr></thead><tbody>${tableRows || '<tr><td colspan="11">لا توجد بيانات</td></tr>'}<tr><td>غير موزع</td><td>${unassigned.newOrders}</td><td>${unassigned.backlog}</td><td colspan="6">طلبات تحتاج توزيعاً أو استكمال إسناد</td><td>${unassigned.remaining}</td><td>${unassigned.activeCalls}</td></tr></tbody></table>${uploadsHtml}<div class="warning">المتبقي يشمل الطلبات غير المتصل بها وطلبات معاودة الاتصال فقط. لا يشمل «لم يرد» أو «غير متاح». الطلبات القديمة المفتوحة معروضة منفصلة عن طلبات اليوم. عدد الطلبات والعملاء الفريدين ومحاولات الاتصال مقاييس مستقلة.</div>`, 'landscape');
 };
 
 export const printMonthlyPerformanceReport = (args: {

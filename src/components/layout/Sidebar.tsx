@@ -42,7 +42,6 @@ export const Sidebar: React.FC = () => {
   }, [voidOrders, allOrders]);
 
   const isPendingStatus = (o: { status: string }) =>
-    o.status === 'pending' ||
     o.status === 'callback_requested';
 
   const localNow = new Date();
@@ -52,9 +51,8 @@ export const Sidebar: React.FC = () => {
     (o) => (o.status === 'pending' || o.status === 'callback_requested') && o.orderDate === todayIso
   ).length;
 
-  // Orders that are still pending contact but fell outside today's date -
-  // these used to be invisible once the day rolled over; now they have
-  // their own page (see 'previous_pending') so they don't get stranded.
+  // Only explicit callback requests remain in the previous-orders follow-up tab.
+  // Untouched old orders are closed by stage 3 as not_reached.
   const previousPendingCount = orders.filter(
     (o) => isPendingStatus(o) && o.orderDate < todayIso
   ).length;
@@ -128,7 +126,16 @@ export const Sidebar: React.FC = () => {
       id: 'import',
       label: 'محرك قراءة تقارير POS',
       icon: UploadCloudIcon,
-      roles: ['admin', 'manager'],
+    },
+    {
+      id: 'branchreport',
+      label: 'رفعاتي وتقرير الفرع',
+      icon: ClipboardListIcon,
+    },
+    {
+      id: 'dayarchive',
+      label: 'أرشيف الأيام',
+      icon: CalendarIcon,
     },
     {
       id: 'audit',

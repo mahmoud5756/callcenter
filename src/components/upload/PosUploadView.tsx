@@ -23,6 +23,7 @@ import { reverseItemWords } from '../../services/arabicItemFixer';
 import { orderIdentityKey } from '../../services/pdfParser';
 import { findReturningCustomers, ReturningCustomer } from '../../services/customerHistory';
 import { ReturningCustomersPanel } from './ReturningCustomersPanel';
+import { supabase } from '../../services/supabase';
 
 export const PosUploadView: React.FC = () => {
   const { commitImportedOrders, allOrders, problems, setActiveTab } = useApp();
@@ -118,6 +119,31 @@ export const PosUploadView: React.FC = () => {
     setIsProcessing(true);
 
     try {
+      // Warn / block repeat uploads for the same branch today (needs pos_uploads; skipped if missing).
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const branches = Array.from(new Set(editableOrders.map((o) => (o.branchName || 'الرئيسي').trim())));
+      const name = fileName || 'POS_Orders_Report';
+      const { data: prev, error: prevErr } = await supabase
+        .from('pos_uploads')
+        .select('branch,file_name,uploaded_by_name,created_at')
+        .eq('upload_date', today)
+        .in('branch', branches);
+      if (!prevErr && prev && prev.length > 0) {
+        const sameFile = prev.filter((u: any) => u.file_name === name);
+        if (sameFile.length > 0) {
+          setStatusMessage({
+            type: 'error',
+            text: `الملف ده (${name}) اترفع النهارده قبل كده لفرع ${sameFile.map((u: any) => u.branch).join('، ')} بواسطة ${sameFile[0].uploaded_by_name || 'موظف'}. اتمنع التكرار.`,
+          });
+          return;
+        }
+        const lines = prev.map((u: any) => `• ${u.branch}: ${u.file_name} (${u.uploaded_by_name || 'موظف'})`).join('\n');
+        if (!window.confirm(`فيه رفعات اترفعت النهارده لنفس الفرع:\n${lines}\n\nتكمل الرفع؟ (الأوردرات المكررة هتتتجاهل تلقائي)`)) {
+          return;
+        }
+      }
+
       const result = await commitImportedOrders(editableOrders, fileName || 'POS_Orders_Report');
 
       if (result.error || result.importedCount === 0) {

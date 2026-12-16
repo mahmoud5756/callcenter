@@ -229,6 +229,8 @@ export const OrdersListView: React.FC = () => {
                           ? 'قيد الاتصال'
                           : order.status === 'pending'
                           ? 'بانتظار المتابعة'
+                          : order.status === 'not_reached'
+                          ? 'لم يتم الوصول'
                           : 'متابع'}
                       </span>
                     )}

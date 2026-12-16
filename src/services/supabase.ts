@@ -82,10 +82,11 @@ export type DatabaseOrderStatus =
   | 'no_answer'
   | 'not_available'
   | 'call_back_requested'
+  | 'not_reached'
   | 'void';
 
 // order_status enum values in the live Supabase DB:
-// not_contacted, contacted_ok, has_problem, no_answer, not_available, call_back_requested, void
+// not_contacted, contacted_ok, has_problem, no_answer, not_available, call_back_requested, not_reached, void
 export const mapOrderStatusToDb = (status: OrderStatus): DatabaseOrderStatus => {
   switch (status) {
     case 'pending':
@@ -103,6 +104,8 @@ export const mapOrderStatusToDb = (status: OrderStatus): DatabaseOrderStatus => 
       return 'not_available';
     case 'callback_requested':
       return 'call_back_requested';
+    case 'not_reached':
+      return 'not_reached';
     default:
       return 'not_contacted';
   }
@@ -122,6 +125,8 @@ export const mapOrderStatusFromDb = (dbStatus?: string): OrderStatus => {
       return 'unavailable';
     case 'call_back_requested':
       return 'callback_requested';
+    case 'not_reached':
+      return 'not_reached';
     case 'void':
       // Void orders are already distinguished via the separate is_void column.
       return 'pending';
@@ -307,6 +312,7 @@ export const transformOrderFromDb = (row: any, profilesMap: Map<string, string>)
         }))
       : [],
     importedFileId: row.imported_file_id || undefined,
+    uploadId: row.upload_id || undefined,
     createdAt: row.created_at || new Date().toISOString(),
   };
 };
