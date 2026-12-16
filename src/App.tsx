@@ -9,6 +9,7 @@ import { canAccessTab } from './services/permissions';
 import { CustomerCallModal } from './components/calls/CustomerCallModal';
 import { InboundComplaintModal } from './components/complaints/InboundComplaintModal';
 import { DashboardView } from './components/dashboard/DashboardView';
+import { ShiftFilesView } from './components/shifts/ShiftFilesView';
 import { CallQueueView } from './components/queue/CallQueueView';
 import { OrdersListView } from './components/orders/OrdersListView';
 import { VoidOrdersView } from './components/voids/VoidOrdersView';
@@ -61,6 +62,8 @@ const MainLayout: React.FC = () => {
         return <DashboardView />;
       case 'queue':
         return <CallQueueView scope="today" />;
+      case 'shifts':
+        return <ShiftFilesView />;
       case 'previous_pending':
         return <CallQueueView scope="previous" />;
       case 'orders':

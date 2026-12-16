@@ -92,6 +92,7 @@ const fetchAllRows = async (
 export type NavigationTab =
   | 'dashboard'
   | 'queue'
+  | 'shifts'
   | 'previous_pending'
   | 'orders'
   | 'voids'
@@ -159,6 +160,7 @@ interface AppContextType {
   callClicks: CallClick[];
   importedFiles: ImportedFile[];
   updateImportedFileStatus: (fileId: string, status: 'open' | 'closed') => Promise<{ success: boolean; error?: string }>;
+  deleteImportedFile: (fileId: string) => Promise<{ success: boolean; error?: string }>;
   auditLogs: AuditLog[];
   branches: Branch[];
   settings: AppSettings;
@@ -2285,6 +2287,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return { success: true };
   };
 
+  const deleteImportedFile = async (fileId: string): Promise<{ success: boolean; error?: string }> => {
+    if (!currentUser || currentUser.role !== 'admin') return { success: false, error: 'حذف الملفات للأدمن فقط.' };
+    const file = importedFiles.find((item) => item.id === fileId);
+    if (!file) return { success: false, error: 'الملف غير موجود.' };
+    const { error } = await supabase.rpc('admin_delete_imported_file', { p_file_id: fileId });
+    if (error) return { success: false, error: error.message };
+    setImportedFiles((prev) => prev.filter((item) => item.id !== fileId));
+    setAllOrders((prev) => prev.filter((o) => o.importedFileId !== fileId));
+    await addAuditLog('حذف ملف شيفت', 'ملفات', `تم حذف الملف ${file.fileName} (شيفت ${file.shiftDate || file.uploadDate || 'غير محدد'}) لعدم استخدامه`, fileId);
+    return { success: true };
+  };
+
   const blockFeedbackCustomer = async (
     phone: string,
     name?: string,
@@ -2674,6 +2688,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         callClicks,
         importedFiles,
         updateImportedFileStatus,
+        deleteImportedFile,
         auditLogs,
         branches,
         settings,

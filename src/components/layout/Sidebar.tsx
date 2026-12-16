@@ -76,6 +76,11 @@ export const Sidebar: React.FC = () => {
       badgeAlert: pendingCallsCount > 0,
     },
     {
+      id: 'shifts',
+      label: 'ملفات الشيفتات',
+      icon: ClipboardListIcon,
+    },
+    {
       id: 'previous_pending',
       label: 'متابعة الطلبات السابقة',
       icon: ClockIcon,
