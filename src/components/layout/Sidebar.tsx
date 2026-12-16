@@ -34,7 +34,6 @@ export const Sidebar: React.FC = () => {
     voidOrders,
     allOrders,
     problems,
-    customerCalls,
   } = useApp();
 
   const activeVoidCount = React.useMemo(() => {
@@ -48,11 +47,6 @@ export const Sidebar: React.FC = () => {
 
   const localNow = new Date();
   const todayIso = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
-  const failedAttemptsToday = new Set(customerCalls.filter((call) => {
-    const created = new Date(call.createdAt);
-    const callDate = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`;
-    return callDate === todayIso && (call.callResult === 'no_answer' || call.callResult === 'unavailable');
-  }).map((call) => call.orderId));
 
   const pendingCallsCount = orders.filter(
     (o) => (o.status === 'pending' || o.status === 'callback_requested') && o.orderDate === todayIso
@@ -62,7 +56,7 @@ export const Sidebar: React.FC = () => {
   // these used to be invisible once the day rolled over; now they have
   // their own page (see 'previous_pending') so they don't get stranded.
   const previousPendingCount = orders.filter(
-    (o) => (isPendingStatus(o) || ((o.status === 'no_answer' || o.status === 'unavailable') && !failedAttemptsToday.has(o.id))) && o.orderDate < todayIso
+    (o) => isPendingStatus(o) && o.orderDate < todayIso
   ).length;
 
   const openProblemsCount = problems.filter(

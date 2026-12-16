@@ -26,6 +26,7 @@ import {
   CompensationStatus,
   Branch,
   PhoneCorrection,
+  FeedbackBlockEntry,
   PhoneErrorReason,
 } from '../types';
 import {
@@ -103,6 +104,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   restaurantName: 'Customer Service Management',
 };
 
+const transformBlockFromDb = (row: any): FeedbackBlockEntry => ({
+  id: row.id,
+  phone: row.phone,
+  customerName: row.customer_name || '',
+  reason: row.reason || '',
+  addedByUserName: row.added_by_name || 'مستخدم',
+  createdAt: row.created_at || new Date().toISOString(),
+});
+
 const isCompensationEntitlement = (type?: CompensationType) => Boolean(type && type !== 'verbal_apology');
 
 interface AppContextType {
@@ -116,6 +126,10 @@ interface AppContextType {
   voidOrders: Order[];
   problems: Problem[];
   phoneCorrections: PhoneCorrection[];
+  feedbackBlocklist: FeedbackBlockEntry[];
+  /** Adds a customer to the feedback blocklist. savedLocally = table missing, applies to this session only. */
+  blockFeedbackCustomer: (phone: string, name?: string, reason?: string) => Promise<{ success: boolean; error?: string; savedLocally?: boolean }>;
+  unblockFeedbackCustomer: (id: string) => Promise<{ success: boolean; error?: string }>;
   customerCalls: CustomerCall[];
   callClicks: CallClick[];
   importedFiles: ImportedFile[];
@@ -169,6 +183,11 @@ interface AppContextType {
       compensationType?: CompensationType;
       compensationDetails?: string;
     }
+  ) => Promise<{ success: boolean; error?: string }>;
+  /** Positive feedback from a customer who called in. Saved as a 'tamam' call row; never touches the order status or the queue. */
+  logInboundFeedback: (
+    orderId: string,
+    data: { notes: string }
   ) => Promise<{ success: boolean; error?: string }>;
   submitCallResult: (
     orderId: string,
@@ -251,6 +270,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // rawOrders mirrors the database rows; allOrders is the same list with the saved phone corrections applied
   const [rawOrders, setAllOrders] = useState<Order[]>([]);
   const [phoneCorrections, setPhoneCorrections] = useState<PhoneCorrection[]>([]);
+  const [feedbackBlocklist, setFeedbackBlocklist] = useState<FeedbackBlockEntry[]>([]);
   const allOrders = useMemo(() => applyPhoneCorrections(rawOrders, phoneCorrections), [rawOrders, phoneCorrections]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [customerCalls, setCustomerCalls] = useState<CustomerCall[]>([]);
@@ -401,6 +421,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const unsaved = prev.filter((c) => c.id.startsWith('local-') && !correctionList.some((x) => x.orderId && x.orderId === c.orderId));
         return [...correctionList, ...unsaved];
       });
+      // Feedback blocklist (table may not exist until db/feedback_blocklist.sql is run)
+      try {
+        const { data: blockData, error: blockErr } = await fetchAllRows(() =>
+          supabase.from('feedback_blocklist').select('*').order('created_at', { ascending: true }).order('id', { ascending: true })
+        );
+        if (blockErr) console.warn('Could not fetch feedback_blocklist (run db/feedback_blocklist.sql):', blockErr.message);
+        else {
+          const saved = blockData.map(transformBlockFromDb);
+          setFeedbackBlocklist((prev) => [...saved, ...prev.filter((b) => b.id.startsWith('local-') && !saved.some((x) => x.phone === b.phone))]);
+        }
+      } catch (e) {
+        console.warn('Could not fetch feedback_blocklist:', e);
+      }
       const takerFallback = new Map<string, string>();
       correctionList.forEach((c) => { if (c.orderId && c.takerName) takerFallback.set(c.orderId, c.takerName); });
 
@@ -493,6 +526,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUsers([]);
     setAllOrders([]);
     setPhoneCorrections([]);
+    setFeedbackBlocklist([]);
     setProblems([]);
     setCustomerCalls([]);
     setCallClicks([]);
@@ -1048,27 +1082,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [problems, branchAnomalies]);
 
   // Dynamically enrich all orders with priority score & reasons
+  const blockedPhones = useMemo(() => new Set(feedbackBlocklist.map((b) => b.phone)), [feedbackBlocklist]);
   const enrichedOrders = useMemo(() => {
     return allOrders.map((order) => {
-      if (order.isVoid) return order;
+      const feedbackBlocked =
+        blockedPhones.size > 0 &&
+        [order.customerPhone, order.altPhone].some((p) => p && blockedPhones.has(normalizePhoneNumber(p) || p));
+      if (order.isVoid) return feedbackBlocked ? { ...order, feedbackBlocked } : order;
       const prio = calculateOrderPriority(order, allOrders, problems, branchAnomalies, priorityIndexes);
       return {
         ...order,
+        feedbackBlocked,
         priorityScore: prio.score,
         priorityLevel: prio.level,
         priorityReasons: prio.reasons,
       };
     });
-  }, [allOrders, problems, branchAnomalies]);
+  }, [allOrders, problems, branchAnomalies, blockedPhones]);
 
   // Role-filtered orders: Customer Service ONLY sees orders assigned to them
   const orders = useMemo(() => {
     if (!currentUser) return [];
     let list: Order[] = [];
     if (currentUser.role === 'admin' || currentUser.role === 'manager') {
-      list = enrichedOrders.filter((o) => !o.isVoid);
+      list = enrichedOrders.filter((o) => !o.isVoid && !o.feedbackBlocked);
     } else {
-      list = enrichedOrders.filter((o) => !o.isVoid && o.assignedToUserId === currentUser.id);
+      list = enrichedOrders.filter((o) => !o.isVoid && !o.feedbackBlocked && o.assignedToUserId === currentUser.id);
     }
 
     return list.sort((a, b) => {
@@ -1573,6 +1612,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       (o) =>
         !o.isVoid &&
         !o.phoneInvalid &&
+        !o.feedbackBlocked &&
         (targetOrderIds ? targetOrderIds.includes(o.id) : !o.assignedToUserId)
     );
 
@@ -2006,6 +2046,101 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   };
 
+  const blockFeedbackCustomer = async (
+    phone: string,
+    name?: string,
+    reason?: string
+  ): Promise<{ success: boolean; error?: string; savedLocally?: boolean }> => {
+    const key = normalizePhoneNumber(phone) || phone.replace(/\D/g, '');
+    if (key.length < 8) return { success: false, error: 'اكتب رقم تليفون صحيح' };
+    if (feedbackBlocklist.some((b) => b.phone === key)) return { success: false, error: 'الرقم ده محظور بالفعل' };
+    const entryBase = {
+      phone: key,
+      customerName: (name || '').trim(),
+      reason: (reason || '').trim(),
+      addedByUserName: currentUser?.name || 'مستخدم',
+      createdAt: new Date().toISOString(),
+    };
+    let entry: FeedbackBlockEntry = { id: `local-${Date.now()}`, ...entryBase };
+    let savedLocally = false;
+    try {
+      const { data: row, error } = await supabase
+        .from('feedback_blocklist')
+        .insert({ phone: key, customer_name: entryBase.customerName, reason: entryBase.reason, added_by: currentUser?.id || null, added_by_name: entryBase.addedByUserName })
+        .select('*')
+        .single();
+      if (error) {
+        console.warn('Could not save feedback block (run db/feedback_blocklist.sql):', error.message);
+        savedLocally = true;
+      } else if (row) {
+        entry = transformBlockFromDb(row);
+      }
+    } catch (e) {
+      console.warn('Could not save feedback block:', e);
+      savedLocally = true;
+    }
+    setFeedbackBlocklist((prev) => (prev.some((b) => b.phone === key) ? prev : [...prev, entry]));
+    addAuditLog('حظر فيدباك', 'عملاء', `تم منع أخد فيدباك من الرقم ${key}${entryBase.customerName ? ` (${entryBase.customerName})` : ''}`);
+    return { success: true, savedLocally };
+  };
+
+  const unblockFeedbackCustomer = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    const entry = feedbackBlocklist.find((b) => b.id === id);
+    if (!entry) return { success: false, error: 'الرقم مش موجود في القايمة' };
+    if (!id.startsWith('local-')) {
+      const { error } = await supabase.from('feedback_blocklist').delete().eq('id', id);
+      if (error) return { success: false, error: error.message };
+    }
+    setFeedbackBlocklist((prev) => prev.filter((b) => b.id !== id));
+    addAuditLog('إلغاء حظر فيدباك', 'عملاء', `تم رفع الحظر عن الرقم ${entry.phone}`);
+    return { success: true };
+  };
+
+  const logInboundFeedback = async (
+    orderId: string,
+    data: { notes: string }
+  ): Promise<{ success: boolean; error?: string }> => {
+    const order = allOrders.find((o) => o.id === orderId);
+    if (!order) return { success: false, error: 'اختار الأوردر الأول' };
+    const notes = `[فيدباك وارد - إيجابي] ${data.notes.trim()}`;
+    const nowIso = new Date().toISOString();
+    let savedId = `call-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    try {
+      const { data: inserted, error } = await supabase.from('customer_calls').insert({
+        order_id: order.id,
+        agent_id: currentUser?.id || null,
+        result: mapCallResultToDb('tamam'),
+        notes,
+        called_via: 'tel',
+        duration_seconds: 0,
+        call_started_at: nowIso,
+        call_ended_at: nowIso,
+      }).select('id').single();
+      if (error) {
+        console.error('Could not insert inbound feedback:', error);
+        return { success: false, error: error.message };
+      }
+      if (inserted?.id) savedId = inserted.id;
+    } catch (e) {
+      return { success: false, error: e instanceof Error ? e.message : 'تعذر حفظ الفيدباك' };
+    }
+    const record: CustomerCall = {
+      id: savedId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      userId: currentUser?.id || 'sys',
+      userName: currentUser?.name || 'مستخدم',
+      callResult: 'tamam',
+      notes,
+      callDurationSeconds: 0,
+      createdAt: nowIso,
+    };
+    setCustomerCalls((prev) => (prev.some((c) => c.id === savedId) ? prev : [record, ...prev]));
+    return { success: true };
+  };
+
   const logInboundComplaint = async (
     orderId: string | null,
     data: {
@@ -2288,6 +2423,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         unlockOrder,
         submitCallResult,
         logInboundComplaint,
+        logInboundFeedback,
+        feedbackBlocklist,
+        blockFeedbackCustomer,
+        unblockFeedbackCustomer,
         assignOrdersToUser,
         updateAgentBranches,
         autoDistributeOrders,

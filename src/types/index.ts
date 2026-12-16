@@ -66,6 +66,8 @@ export interface Order {
   phoneCorrected?: boolean;
   /** The typed number was marked "not valid for this customer" and no correct number is known: never call it. */
   phoneInvalid?: boolean;
+  /** The customer is on the feedback blocklist: never call him for feedback, even on new orders. */
+  feedbackBlocked?: boolean;
   status: OrderStatus;
   isVoid: boolean; // SHORT VOID or VOID
   voidReason?: string;
@@ -198,6 +200,16 @@ export type ProblemStatus =
   | 'compensated'
   | 'resolved'
   | 'closed';
+
+/** A customer we never take feedback from (matched by normalized phone number). */
+export interface FeedbackBlockEntry {
+  id: string;
+  phone: string;
+  customerName: string;
+  reason: string;
+  addedByUserName: string;
+  createdAt: string;
+}
 
 export interface Problem {
   id: string;

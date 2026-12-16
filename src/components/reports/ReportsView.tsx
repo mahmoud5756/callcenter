@@ -190,7 +190,7 @@ export const ReportsView: React.FC = () => {
     const weeklyEmployeeRows = users.filter((user) => user.role === 'customer_service').map((user) => {
       const calls = customerCalls.filter((call) => call.userId === user.id && callDate(call) >= weekStartIso && callDate(call) <= dateIso);
       const seconds = calls.reduce((sum, call) => sum + (call.callDurationSeconds || 0), 0);
-      const remaining = validOrders.filter((order) => order.assignedToUserId === user.id && order.orderDate <= dateIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status)).length;
+      const remaining = validOrders.filter((order) => order.assignedToUserId === user.id && order.orderDate <= dateIso && ['pending', 'callback_requested'].includes(order.status)).length;
       return [user.name, calls.length, calls.filter((call) => call.callResult === 'tamam').length,
         calls.filter((call) => call.callResult === 'problem').length,
         calls.filter((call) => call.callResult === 'no_answer' || call.callResult === 'unavailable').length,
@@ -207,7 +207,7 @@ export const ReportsView: React.FC = () => {
     const dualGroups = issueGroups.filter((group) => group.restaurant > 0 && group.callCenter > 0);
     const callLabel = (result: string) => result === 'tamam' ? 'تمام' : result === 'problem' ? 'مشكلة' : result === 'no_answer' ? 'لم يرد' : result === 'unavailable' ? 'غير متاح' : 'معاودة الاتصال';
     const statusCounts = ['tamam', 'problem', 'no_answer', 'unavailable', 'callback_requested'].map((result) => [callLabel(result), customerCalls.filter((call) => call.callResult === result).length]);
-    const openCount = validOrders.filter((order) => ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status)).length;
+    const openCount = validOrders.filter((order) => ['pending', 'callback_requested'].includes(order.status)).length;
     const periodOrders = allOrders.map((order) => order.orderDate).filter(Boolean).sort();
     const subtitle = `تاريخ إعداد التقرير: ${dateIso} · يغطي بيانات النظام المتاحة؛ نطاق الطلبات من ${periodOrders[0] || '—'} إلى ${periodOrders[periodOrders.length - 1] || '—'}`;
     printStructuredReport({

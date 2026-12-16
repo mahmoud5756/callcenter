@@ -153,7 +153,7 @@ const Stat: React.FC<{ label: string; value: React.ReactNode; tone?: string }> =
 
 const StatsCards: React.FC<{ stats: ProblemStats }> = ({ stats }) => (
   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2">
-    <Stat label="إجمالي المشاكل" value={stats.total} />
+    <Stat label="إجمالي الشكاوى" value={stats.total} />
     <Stat label="العملاء" value={stats.customers} />
     <Stat label="مطعم / فرع" value={stats.restaurant} tone="text-orange-700" />
     <Stat label="كول سنتر" value={stats.callCenter} tone="text-red-700" />
@@ -188,25 +188,31 @@ const CustomerCard: React.FC<{ g: CustomerBucket; dual?: boolean }> = ({ g, dual
       <summary className="cursor-pointer p-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="font-black text-sm">{g.name}</span>
         <span className="font-mono text-slate-500" dir="ltr">{g.phone}</span>
-        <span className="bg-slate-100 rounded-full px-2 py-0.5 font-bold">{g.items.length} مشكلة</span>
+        <span className="bg-slate-100 rounded-full px-2 py-0.5 font-bold">{g.items.length} شكوى</span>
         <span className="bg-orange-100 text-orange-800 rounded-full px-2 py-0.5 font-bold">مطعم: {g.restaurant}</span>
         <span className="bg-red-100 text-red-800 rounded-full px-2 py-0.5 font-bold">كول سنتر: {g.callCenter}</span>
         {dual && <span className="bg-amber-200 text-amber-900 rounded-full px-2 py-0.5 font-bold">⚠ من الجهتين</span>}
       </summary>
       <div className="p-3 pt-0 space-y-2">
-        {[...g.items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map((p) => (
-          <div key={p.id} className="text-xs bg-white rounded-lg border border-slate-100 p-2 [overflow-wrap:anywhere]">
-            <div className="flex flex-wrap gap-2 items-center">
-              <span className={`rounded-full px-2 py-0.5 font-bold ${p.source === 'restaurant' ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-800'}`}>{SOURCE_LABEL[p.source]}</span>
-              <span className="font-bold">{formatProblemType(p.type)}</span>
-              <span className="text-slate-500">#{p.orderNumber} · {orderBranchOf(p)} · {fmt(p.createdAt)}</span>
-              {p.takerName && <span className="text-slate-500">الكاشير: <b className="text-slate-700">{p.takerName}</b></span>}
-              <span className="mr-auto font-bold">{STATUS_LABEL[p.status] || p.status}</span>
+        {[...g.items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map((c) => {
+          const p = c.primary;
+          const details = Array.from(new Set(c.items.map((i) => noDetails(i.details)).filter(Boolean))).join(' / ');
+          const resolution = Array.from(new Set(c.items.map((i) => (i.resolutionNotes || '').trim()).filter(Boolean))).join(' / ');
+          const taker = c.items.find((i) => i.takerName)?.takerName;
+          return (
+            <div key={c.id} className="text-xs bg-white rounded-lg border border-slate-100 p-2 [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap gap-2 items-center">
+                <span className={`rounded-full px-2 py-0.5 font-bold ${c.source === 'restaurant' ? 'bg-orange-100 text-orange-800' : 'bg-red-100 text-red-800'}`}>{SOURCE_LABEL[c.source]}</span>
+                {c.types.map((t) => <span key={t} className="rounded-full bg-slate-100 px-2 py-0.5 font-bold">{formatProblemType(t)}</span>)}
+                <span className="text-slate-500">#{p.orderNumber} · {orderBranchOf(p)} · {fmt(c.createdAt)}</span>
+                {taker && <span className="text-slate-500">الكاشير: <b className="text-slate-700">{taker}</b></span>}
+                <span className="mr-auto font-bold">{STATUS_LABEL[c.status] || c.status}</span>
+              </div>
+              {details && <div className="text-slate-600 whitespace-pre-wrap mt-1">{details}</div>}
+              {resolution && <div className="text-emerald-800 whitespace-pre-wrap mt-1">الحل: {resolution}</div>}
             </div>
-            {noDetails(p.details) && <div className="text-slate-600 whitespace-pre-wrap mt-1">{p.details}</div>}
-            {p.resolutionNotes && <div className="text-emerald-800 whitespace-pre-wrap mt-1">الحل: {p.resolutionNotes}</div>}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </details>
   );
@@ -248,7 +254,7 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select value={activeBranch} onChange={(e) => onBranchChange(e.target.value)} className="border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold bg-white">
-              <option value={ALL_BRANCHES}>كل الفروع والكول سنتر ({problems.length})</option>
+              <option value={ALL_BRANCHES}>كل الفروع والكول سنتر ({allBranchSections.reduce((n, x) => n + x.stats.total, 0)})</option>
               {allBranchSections.map((x) => <option key={x.branch} value={x.branch}>{isCallCenterBranch(x.branch) ? x.branch : `فرع ${x.branch}`} ({x.stats.total})</option>)}
             </select>
             {activeBranch === ALL_BRANCHES && (
@@ -264,7 +270,8 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
 
         <div className="grid lg:grid-cols-2 gap-4">
           <div>
-            <div className="text-xs font-black text-slate-700 mb-2">أكتر أنواع المشاكل</div>
+            <div className="text-xs font-black text-slate-700 mb-0.5">أكتر أنواع المشاكل</div>
+            <p className="text-[11px] text-slate-400 mb-2">كل نوع بيتعد لوحده، والشكوى اللي فيها نوعين بتتحسب في النوعين.</p>
             <TypeBars stats={stats} />
             {!stats.topTypes.length && <div className="text-xs text-slate-400">لا توجد بيانات</div>}
           </div>
@@ -273,7 +280,7 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
               <div className="text-xs font-black text-slate-700 mb-2">مقارنة الفروع <span className="font-normal text-slate-400">(الكول سنتر صف مستقل · اضغط على صف لعرضه لوحده)</span></div>
               <table className="w-full text-right text-xs min-w-[420px]">
                 <thead><tr className="text-slate-500 border-b border-slate-100">
-                  {['الفرع', 'المشاكل', '%', 'العملاء', 'مفتوحة', 'ماطلبتش'].map((h) => <th key={h} className="p-1.5 font-bold">{h}</th>)}
+                  {['الفرع', 'الشكاوى', '%', 'العملاء', 'مفتوحة', 'ماطلبتش'].map((h) => <th key={h} className="p-1.5 font-bold">{h}</th>)}
                 </tr></thead>
                 <tbody>
                   {sections.map(({ branch: b, stats: s }) => (
@@ -326,7 +333,7 @@ export const CustomerProblemsReport: React.FC<CustomerReportProps> = ({ problems
             <details key={b} className="rounded-2xl border border-slate-300" open={sections.length <= 3}>
               <summary className="cursor-pointer p-3 bg-slate-100 rounded-2xl flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-black text-sm">{isCallCenterBranch(b) ? `🎧 ${b}` : `فرع ${b}`}</span>
-                <span className="bg-white rounded-full px-2 py-0.5 font-bold">{s.total} مشكلة</span>
+                <span className="bg-white rounded-full px-2 py-0.5 font-bold">{s.total} شكوى</span>
                 <span className="bg-white rounded-full px-2 py-0.5 font-bold">{s.customers} عميل</span>
                 {s.denials > 0 && <span className="bg-amber-200 text-amber-900 rounded-full px-2 py-0.5 font-bold">ماطلبتش: {s.denials}</span>}
                 <span className="bg-amber-100 text-amber-800 rounded-full px-2 py-0.5 font-bold">مفتوحة: {s.open}</span>

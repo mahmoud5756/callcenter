@@ -27,9 +27,10 @@ const digitsOnly = (v: string): string =>
 type CustomerMode = 'existing' | 'new';
 
 export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
-  const { allOrders, problems, logInboundComplaint } = useApp();
+  const { allOrders, problems, logInboundComplaint, logInboundFeedback } = useApp();
   const compCatalog = useCompensationOptions();
 
+  const [kind, setKind] = useState<'complaint' | 'positive'>('complaint');
   const [customerMode, setCustomerMode] = useState<CustomerMode>('existing');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -50,6 +51,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
   // Reset everything each time the modal is opened
   useEffect(() => {
     if (open) {
+      setKind('complaint');
       setCustomerMode('existing');
       setQuery('');
       setSelectedId(null);
@@ -98,12 +100,26 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
 
   const hasCustomer =
     customerMode === 'existing' ? Boolean(selected) : digitsOnly(guestPhone).length >= 6;
-  const canSave = Boolean(hasCustomer && items.length > 0 && details.trim().length >= 3) && !saving;
+  const isPositive = kind === 'positive';
+  const canSave = isPositive
+    ? Boolean(customerMode === 'existing' && selected && details.trim().length >= 3) && !saving
+    : Boolean(hasCustomer && items.length > 0 && details.trim().length >= 3) && !saving;
 
   const handleSave = async () => {
     if (!canSave) return;
     setSaving(true);
     setError('');
+    if (isPositive && selected) {
+      const r = await logInboundFeedback(selected.id, { notes: details });
+      setSaving(false);
+      if (!r.success) {
+        setError(r.error || 'تعذر حفظ الفيدباك، حاول مرة أخرى');
+        return;
+      }
+      setDone(true);
+      setTimeout(onClose, 1200);
+      return;
+    }
     const comp = resolveCompensation(compChoice, compCatalog);
     const res = await logInboundComplaint(customerMode === 'existing' && selected ? selected.id : null, {
       guest:
@@ -150,8 +166,8 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
               <PhoneCallIcon size={18} />
             </div>
             <div>
-              <h2 className="font-bold text-slate-900 text-base">تسجيل شكوى واردة</h2>
-              <p className="text-2xs text-slate-400">عميل اتصل بنفسه لتقديم شكوى — منفصل تماماً عن متابعة الفيد باك</p>
+              <h2 className="font-bold text-slate-900 text-base">{isPositive ? 'تسجيل فيدباك وارد' : 'تسجيل شكوى واردة'}</h2>
+              <p className="text-2xs text-slate-400">عميل اتصل بنفسه بفيدباك (إيجابي أو شكوى) — منفصل تماماً عن طابور المتابعة</p>
             </div>
           </div>
           <button
@@ -168,9 +184,11 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
         {done ? (
           <div className="p-10 flex flex-col items-center gap-3 text-center">
             <CheckCircleIcon size={44} className="text-emerald-600" />
-            <p className="font-bold text-slate-900">تم تسجيل الشكوى</p>
+            <p className="font-bold text-slate-900">{isPositive ? 'تم تسجيل الفيدباك الإيجابي' : 'تم تسجيل الشكوى'}</p>
             <p className="text-xs text-slate-500">
-              {mode === 'escalated'
+              {isPositive
+                ? 'اتسجل في سجل المكالمات كمكالمة «تمام».'
+                : mode === 'escalated'
                 ? 'ظهرت فوراً في تذاكر المشاكل عند الإدارة.'
                 : 'اتسجلت كمشكلة اتحلّت أثناء المكالمة.'}
             </p>
@@ -179,6 +197,18 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
           <>
           <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
           <div className="space-y-4">
+            {/* Kind: positive feedback or complaint */}
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setKind('complaint')} className={tabCls(!isPositive)}>شكوى</button>
+              <button
+                type="button"
+                onClick={() => { setKind('positive'); setCustomerMode('existing'); }}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer transition-colors ${isPositive ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+              >
+                فيدباك إيجابي
+              </button>
+            </div>
+
             {/* Step 1: who is the customer */}
             <div className="space-y-2.5">
               <label className="text-xs font-bold text-slate-700">١. العميل</label>
@@ -186,7 +216,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
                 <button type="button" onClick={() => setCustomerMode('existing')} className={tabCls(customerMode === 'existing')}>
                   عميل عنده أوردر (بحث)
                 </button>
-                <button type="button" onClick={() => setCustomerMode('new')} className={tabCls(customerMode === 'new')}>
+                <button type="button" disabled={isPositive} onClick={() => setCustomerMode('new')} className={`${tabCls(customerMode === 'new')} disabled:opacity-40 disabled:cursor-not-allowed`} title={isPositive ? 'الفيدباك الإيجابي لازم يتربط بأوردر' : undefined}>
                   + عميل جديد (مش مسجل)
                 </button>
               </div>
@@ -301,15 +331,15 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
 
             {/* what the customer said + how it was handled */}
             <div className="space-y-3">
-              <label className="text-xs font-bold text-slate-700">٢. كلام العميل والإجراء</label>
+              <label className="text-xs font-bold text-slate-700">{isPositive ? '٢. رأي العميل' : '٢. كلام العميل والإجراء'}</label>
               <textarea
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
                 rows={4}
-                placeholder="اكتب اللي العميل قاله بالتفصيل…"
+                placeholder={isPositive ? 'اكتب رأي العميل الإيجابي…' : 'اكتب اللي العميل قاله بالتفصيل…'}
                 className={inputCls}
               />
-              <div className="grid grid-cols-2 gap-2">
+              {!isPositive && <div className="grid grid-cols-2 gap-2">
                 {([
                   ['escalated', 'تصعيد للإدارة'],
                   ['resolved_on_call', 'اتحلّت أثناء المكالمة'],
@@ -327,8 +357,8 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
                     {label}
                   </button>
                 ))}
-              </div>
-              {mode === 'resolved_on_call' && (
+              </div>}
+              {!isPositive && mode === 'resolved_on_call' && (
                 <textarea
                   value={resolutionDetails}
                   onChange={(e) => setResolutionDetails(e.target.value)}
@@ -341,7 +371,7 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
           </div>
 
           {/* LEFT column: problems + compensation */}
-          <div className="space-y-4">
+          {!isPositive && <div className="space-y-4">
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-700">٣. المشكلة (اختار واحدة أو أكتر)</label>
               <div className="p-3 bg-red-50/60 border border-red-200 rounded-xl">
@@ -349,13 +379,13 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
               </div>
             </div>
             <CompensationPicker value={compChoice} onChange={setCompChoice} />
-          </div>
+          </div>}
           </div>
 
           {/* sticky footer */}
           <div className="shrink-0 border-t border-slate-100 px-5 py-3 space-y-2 bg-white rounded-b-2xl">
             {error && <p className="text-xs text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
-            {!canSave && !saving && (
+            {!canSave && !saving && !isPositive && (
               <p className="text-2xs text-slate-400">
                 لازم: {!hasCustomer ? 'بيانات العميل' : ''}{!hasCustomer && (items.length === 0 || details.trim().length < 3) ? ' + ' : ''}
                 {items.length === 0 ? 'مشكلة واحدة على الأقل' : ''}{items.length === 0 && details.trim().length < 3 ? ' + ' : ''}
@@ -375,9 +405,9 @@ export const InboundComplaintModal: React.FC<Props> = ({ open, onClose }) => {
                 type="button"
                 onClick={handleSave}
                 disabled={!canSave}
-                className="px-6 py-2 rounded-xl text-xs font-bold bg-red-600 text-white hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className={`px-6 py-2 rounded-xl text-xs font-bold text-white ${isPositive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'} disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer`}
               >
-                {saving ? 'جاري الحفظ…' : 'تسجيل الشكوى'}
+                {saving ? 'جاري الحفظ…' : isPositive ? 'تسجيل الفيدباك' : 'تسجيل الشكوى'}
               </button>
             </div>
           </div>

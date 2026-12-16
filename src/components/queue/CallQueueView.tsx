@@ -112,7 +112,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           !order.phoneInvalid && // number was marked "not this customer's" (ماطلبتش) - never call it
           (scope === 'today'
             ? order.orderDate === todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
-            : order.orderDate < todayIso && ['pending', 'callback_requested', 'no_answer', 'unavailable'].includes(order.status))
+            : order.orderDate < todayIso && ['pending', 'callback_requested'].includes(order.status))
       ),
     [orders, todayIso, scope, failedAttemptsToday]
   );
@@ -140,7 +140,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
         statusFilter === 'all'
           ? true
           : statusFilter === 'pending_all'
-          ? order.status === 'pending' || order.status === 'callback_requested' || (scope === 'previous' && (order.status === 'no_answer' || order.status === 'unavailable'))
+          ? order.status === 'pending' || order.status === 'callback_requested'
           : order.status === statusFilter;
 
       const matchBranch = branchFilter === 'all' ? true : order.branchName === branchFilter;
@@ -319,10 +319,6 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               <option value="contacted_tamam">تم التواصل - تمام</option>
               <option value="contacted_problem">عنده مشكلة</option>
               <option value="callback_requested">معاودة الاتصال</option>
-              {scope === 'previous' && <>
-                <option value="no_answer">لم يرد سابقاً — إعادة محاولة</option>
-                <option value="unavailable">غير متاح سابقاً — إعادة محاولة</option>
-              </>}
             </select>
 
             <select

@@ -27,7 +27,19 @@ const CALL_LABEL: Record<string, string> = { tamam: 'تمام', problem: 'مشك
 const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '-');
 
 export const CustomersView: React.FC = () => {
-  const { allOrders, customerCalls, problems, setActiveCallModalOrderId } = useApp();
+  const { allOrders, customerCalls, problems, setActiveCallModalOrderId, currentUser, feedbackBlocklist, blockFeedbackCustomer, unblockFeedbackCustomer } = useApp();
+  const canManageBlock = currentUser?.role === 'admin' || currentUser?.role === 'manager';
+  const [blockMsg, setBlockMsg] = useState('');
+  const [newBlock, setNewBlock] = useState({ phone: '', name: '', reason: '' });
+  const blockedKeys = useMemo(() => new Set(feedbackBlocklist.map((b) => b.phone)), [feedbackBlocklist]);
+  const [onlyBlocked, setOnlyBlocked] = useState(false);
+
+  const runBlock = async (phone: string, name?: string, reason?: string) => {
+    const r = await blockFeedbackCustomer(phone, name, reason);
+    if (!r.success) { setBlockMsg(r.error || 'تعذر الحظر'); return false; }
+    setBlockMsg(r.savedLocally ? 'اتحظر في الجلسة دي بس: شغّل db/feedback_blocklist.sql في Supabase عشان يتحفظ للكل.' : '');
+    return true;
+  };
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [onlyProblem, setOnlyProblem] = useState(false);
@@ -64,7 +76,7 @@ export const CustomersView: React.FC = () => {
   const filtered = customers.filter((c) => {
     const q = query.trim();
     const match = !q || c.name.includes(q) || c.phone.includes(q) || c.key.includes(normalizePhoneNumber(q) || q);
-    return match && (!onlyProblem || c.openProblems > 0) && (!onlyDual || (c.restaurant > 0 && c.callCenter > 0));
+    return match && (!onlyProblem || c.openProblems > 0) && (!onlyDual || (c.restaurant > 0 && c.callCenter > 0)) && (!onlyBlocked || blockedKeys.has(c.key));
   });
 
   const selected = customers.find((c) => c.key === selectedKey);
@@ -94,8 +106,37 @@ export const CustomersView: React.FC = () => {
         <label className="flex items-center gap-2 text-sm font-bold text-amber-800">
           <input type="checkbox" checked={onlyDual} onChange={(e) => setOnlyDual(e.target.checked)} /> مشاكل من المطعم والكول سنتر معاً
         </label>
+        <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+          <input type="checkbox" checked={onlyBlocked} onChange={(e) => setOnlyBlocked(e.target.checked)} /> المحظورين من الفيدباك فقط
+        </label>
         <span className="text-xs text-slate-500">{filtered.length} عميل</span>
       </div>
+
+      <details className="bg-white rounded-xl border border-slate-200 p-3">
+        <summary className="cursor-pointer text-sm font-black text-slate-800">قايمة حظر الفيدباك ({feedbackBlocklist.length}) <span className="font-normal text-xs text-slate-500">— عملاء مانتصلش بيهم لأخد فيدباك حتى لو طلبوا تاني</span></summary>
+        <div className="mt-3 space-y-3">
+          {blockMsg && <div className="text-xs bg-amber-50 text-amber-800 rounded-lg px-3 py-2">{blockMsg}</div>}
+          {canManageBlock && (
+            <div className="grid sm:grid-cols-4 gap-2">
+              <input value={newBlock.phone} onChange={(e) => setNewBlock({ ...newBlock, phone: e.target.value })} placeholder="رقم التليفون *" inputMode="tel" className="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+              <input value={newBlock.name} onChange={(e) => setNewBlock({ ...newBlock, name: e.target.value })} placeholder="الاسم (اختياري)" className="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+              <input value={newBlock.reason} onChange={(e) => setNewBlock({ ...newBlock, reason: e.target.value })} placeholder="السبب (اختياري)" className="border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+              <button type="button" disabled={!newBlock.phone.trim()} onClick={async () => { if (await runBlock(newBlock.phone, newBlock.name, newBlock.reason)) setNewBlock({ phone: '', name: '', reason: '' }); }}
+                className="bg-slate-900 text-white text-xs font-bold rounded-xl px-3 py-2 disabled:opacity-40">حظر الرقم</button>
+            </div>
+          )}
+          {feedbackBlocklist.length === 0 && <div className="text-xs text-slate-400">مفيش عملاء محظورين</div>}
+          {feedbackBlocklist.map((b) => (
+            <div key={b.id} className="flex flex-wrap items-center gap-2 text-xs border border-slate-100 rounded-lg p-2">
+              <span className="font-mono font-bold" dir="ltr">{b.phone}</span>
+              {b.customerName && <span className="font-bold">{b.customerName}</span>}
+              {b.reason && <span className="text-slate-600">· {b.reason}</span>}
+              <span className="text-slate-400">· {b.addedByUserName} · {fmt(b.createdAt)}</span>
+              {canManageBlock && <button type="button" onClick={async () => { const r = await unblockFeedbackCustomer(b.id); setBlockMsg(r.success ? '' : r.error || 'تعذر إلغاء الحظر'); }} className="mr-auto text-red-700 font-bold">إلغاء الحظر</button>}
+            </div>
+          ))}
+        </div>
+      </details>
 
       <div className="grid lg:grid-cols-5 gap-4">
         <div className="lg:col-span-2 space-y-2 max-h-[70vh] overflow-y-auto">
@@ -104,6 +145,7 @@ export const CustomersView: React.FC = () => {
               className={`w-full text-right p-3 rounded-xl border bg-white transition ${selectedKey === c.key ? 'border-red-500 ring-1 ring-red-200' : 'border-slate-200 hover:border-slate-300'}`}>
               <div className="flex justify-between items-start">
                 <div className="font-bold text-sm">{c.name}</div>
+                {blockedKeys.has(c.key) && <span className="text-[11px] font-bold bg-slate-800 text-white rounded-full px-2">🚫 محظور</span>}
                 {c.openProblems > 0 && <span className="text-[11px] font-bold bg-red-500 text-white rounded-full px-2">{c.openProblems} مفتوحة</span>}
               </div>
               <div className="font-mono text-xs text-slate-500" dir="ltr">{c.phone}</div>
@@ -124,11 +166,18 @@ export const CustomersView: React.FC = () => {
                   <h2 className="font-black text-lg">{selected.name}</h2>
                   <div className="text-sm text-slate-500"><PhoneNumber phone={selected.phone} /></div>
                 </div>
-                <button disabled={!selected.orders.length}
+                <div className="flex flex-col gap-2 items-stretch">
+                {canManageBlock && (blockedKeys.has(selected.key)
+                  ? <button type="button" onClick={async () => { const e = feedbackBlocklist.find((b) => b.phone === selected.key); if (e) { const r = await unblockFeedbackCustomer(e.id); setBlockMsg(r.success ? '' : r.error || ''); } }}
+                      className="text-xs font-bold border border-slate-300 rounded-xl px-3 py-2">إلغاء حظر الفيدباك</button>
+                  : <button type="button" onClick={() => runBlock(selected.phone, selected.name)}
+                      className="text-xs font-bold bg-slate-800 text-white rounded-xl px-3 py-2">🚫 حظر الفيدباك</button>)}
+                <button disabled={!selected.orders.length || blockedKeys.has(selected.key)}
                   onClick={() => setActiveCallModalOrderId([...selected.orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0].id)}
                   className="flex items-center gap-2 bg-red-600 text-white text-sm font-bold rounded-xl px-3 py-2 disabled:opacity-40">
-                  <PhoneCallIcon size={16} /> اتصال بالعميل
+                  <PhoneCallIcon size={16} /> {blockedKeys.has(selected.key) ? 'محظور من الفيدباك' : 'اتصال بالعميل'}
                 </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 {[['الطلبات', selected.orders.length], ['إجمالي الإنفاق', `${selected.totalSpent} ج`], ['أوردرات فيها مشاكل', `${selected.problemRate}%`], ['آخر تواصل', selected.lastContact ? fmt(selected.lastContact) : '-']].map(([l, v]) => (

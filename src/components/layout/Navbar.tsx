@@ -31,7 +31,7 @@ export const Navbar: React.FC<{ onNewComplaint?: () => void }> = ({ onNewComplai
       orders.filter(
         (o) =>
           o.priorityLevel === 'critical' &&
-          (o.status === 'pending' || o.status === 'callback_requested' || o.status === 'unavailable')
+          (o.status === 'pending' || o.status === 'callback_requested')
       ).length,
     [orders]
   );
@@ -126,7 +126,7 @@ export const Navbar: React.FC<{ onNewComplaint?: () => void }> = ({ onNewComplai
 
           {/* Zone 3: 1-2 Primary actions & Account menu */}
           <div className="flex items-center gap-3">
-            {/* Inbound complaint: customer called in to complain */}
+            {/* Inbound feedback: customer called in (positive feedback or complaint) */}
             {onNewComplaint && (
               <button
                 type="button"
@@ -134,7 +134,7 @@ export const Navbar: React.FC<{ onNewComplaint?: () => void }> = ({ onNewComplai
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
               >
                 <PhoneCallIcon size={14} />
-                <span>شكوى واردة</span>
+                <span>فيدباك / شكوى واردة</span>
               </button>
             )}
 

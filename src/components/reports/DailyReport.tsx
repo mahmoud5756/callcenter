@@ -27,7 +27,8 @@ const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""'
 // Keep this list aligned with the live order_status enum; in_progress exists
 // only in the UI and is represented by the order lock columns in Supabase.
 const OPEN_DB_STATUSES = ['not_contacted', 'call_back_requested'];
-const PREVIOUS_ATTEMPT_STATUSES = ['no_answer', 'not_available'];
+// "No answer" / "not available" are final outcomes: they stay in the call log only and never come back as backlog on later days.
+const PREVIOUS_ATTEMPT_STATUSES: string[] = [];
 const PAGE_SIZE = 1000;
 
 const fetchEveryPage = async (makeQuery: () => any): Promise<DbOrderRow[]> => {
