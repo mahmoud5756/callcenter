@@ -97,6 +97,11 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
       window.removeEventListener('focus', refreshToday);
     };
   }, []);
+  const delayedQueueStartIso = useMemo(() => {
+    const start = new Date(`${todayIso}T00:00:00`);
+    start.setDate(start.getDate() - Math.max(0, settings.callCenterDelayDays ?? 5));
+    return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+  }, [todayIso, settings.callCenterDelayDays]);
   const failedAttemptsToday = useMemo(() => new Set(customerCalls
     .filter((call) => {
       const created = new Date(call.createdAt);
@@ -111,10 +116,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           !failedAttemptsToday.has(order.id) &&
           !order.phoneInvalid && // number was marked "not this customer's" (ماطلبتش) - never call it
           (scope === 'today'
-            ? order.orderDate === todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
+            ? order.orderDate >= delayedQueueStartIso && order.orderDate <= todayIso && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
             : order.orderDate < todayIso && order.status === 'callback_requested')
       ),
-    [orders, todayIso, scope, failedAttemptsToday]
+    [orders, todayIso, delayedQueueStartIso, scope, failedAttemptsToday]
   );
 
   const branches = useMemo(() => {
@@ -194,7 +199,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     return scope === 'today' ? (
       <ZeroState
         title="طابور المكالمات الأساسي فارغ حالياً"
-        description="يعرض هذا الطابور طلبات اليوم التي لم تتم محاولة الاتصال بها أو طلبت معاودة الاتصال. حالات «لم يرد» و«غير متاح» موجودة في صفحة إعادة الاتصال. لو تقرير POS اليوم لم يُرفع، ارفعه أولاً."
+        description="يعرض هذا الطابور الطلبات ضمن فترة تأخير تقارير الكول سنتر التي لم تتم محاولة الاتصال بها أو طلبت معاودة الاتصال."
         actionText="رفع تقرير طلبات POS اليوم"
       />
     ) : (

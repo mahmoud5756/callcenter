@@ -36,6 +36,7 @@ export const UsersSettingsView: React.FC = () => {
   const [callProtocol, setCallProtocol] = useState<'tel' | 'sip'>(settings.callProtocol || 'tel');
   const [sipServerUrl, setSipServerUrl] = useState(settings.sipServerUrl || '');
   const [agentLockTimeoutMinutes, setAgentLockTimeoutMinutes] = useState(settings.agentLockTimeoutMinutes || 5);
+  const [callCenterDelayDays, setCallCenterDelayDays] = useState(settings.callCenterDelayDays ?? 5);
   const [restaurantName, setRestaurantName] = useState(settings.restaurantName || 'Customer Service Management');
   const [savedSettingsMsg, setSavedSettingsMsg] = useState(false);
 
@@ -69,6 +70,7 @@ export const UsersSettingsView: React.FC = () => {
       callProtocol,
       sipServerUrl: sipServerUrl.trim(),
       agentLockTimeoutMinutes: Number(agentLockTimeoutMinutes) || 5,
+      callCenterDelayDays: Math.max(0, Math.min(30, Number(callCenterDelayDays) || 5)),
       restaurantName: restaurantName.trim(),
     });
     setSavedSettingsMsg(true);
@@ -291,6 +293,23 @@ export const UsersSettingsView: React.FC = () => {
                     sip: (سيرفر SIP مباشر)
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  تأخير تقارير الكول سنتر (بالأيام):
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="30"
+                  value={callCenterDelayDays}
+                  onChange={(e) => setCallCenterDelayDays(Number(e.target.value))}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-800"
+                />
+                <span className="text-2xs text-slate-400 mt-0.5 block">
+                  قيمة عامة لكل التقارير. تسمح للطابور بعرض أوردرات التقارير المتأخرة حتى هذا العدد من الأيام.
+                </span>
               </div>
 
               <div>

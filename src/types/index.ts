@@ -313,6 +313,8 @@ export interface AppSettings {
   callProtocol: 'tel' | 'sip';
   sipServerUrl?: string;
   agentLockTimeoutMinutes: number;
+  /** Number of days of report delay accepted by the live call queue. */
+  callCenterDelayDays: number;
   restaurantName: string;
 }
 

@@ -111,6 +111,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   callProtocol: 'tel',
   sipServerUrl: '',
   agentLockTimeoutMinutes: 5,
+  callCenterDelayDays: 5,
   restaurantName: 'Customer Service Management',
 };
 
@@ -505,8 +506,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         // A failed status sync must not erase an order that was actually attempted.
         const calledOrderIds = new Set((callsData || []).map((row: any) => row.order_id).filter(Boolean));
         const todayIso = localDateIso();
+        const cutoffDate = new Date();
+        cutoffDate.setDate(cutoffDate.getDate() - Math.max(0, settings.callCenterDelayDays ?? 5));
+        const cutoffIso = localDateIso(cutoffDate);
         const oldUntouched = oList.filter((order) =>
-          order.orderDate < todayIso && order.status === 'pending' && !calledOrderIds.has(order.id)
+          order.orderDate < cutoffIso && order.status === 'pending' && !calledOrderIds.has(order.id)
         );
         if (oldUntouched.length > 0) {
           const ids = oldUntouched.map((order) => order.id);
@@ -2170,7 +2174,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const branches = Array.from(new Set(validDrafts.map((d) => (d.branchName || 'الرئيسي').trim())));
         const uploadDates = new Set(validDrafts.map((d) => d.orderDate || todayIso));
         const from = new Date();
-        from.setDate(from.getDate() - 7);
+        from.setDate(from.getDate() - Math.max(7, (settings.callCenterDelayDays ?? 5) + 1));
         const fromIso = branchLocalDateIso(from);
         for (const branch of branches) {
           const { data: dayRows } = await supabase
