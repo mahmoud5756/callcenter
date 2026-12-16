@@ -24,6 +24,7 @@ import { formatItemName } from '../../services/arabicItemFixer';
 import { formatCompensationType } from '../../services/compensationHelpers';
 import { findReplacementOrder } from '../../services/archiveRules';
 import { LoadingState } from '../common/LoadingState';
+import { isActivationLive } from '../../services/queueActivations';
 
 const QUEUE_BATCH_SIZE = 24;
 
@@ -64,6 +65,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     blockFeedbackCustomer,
     importedFiles,
     updateImportedFileStatus,
+    queueActivations,
   } = useApp();
 
   const handleCallAndStart = (order: Order) => {
@@ -127,6 +129,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     () => new Set(importedFiles.filter((file) => file.status !== 'closed').map((file) => file.id)),
     [importedFiles]
   );
+  const liveActivations = useMemo(
+    () => queueActivations.filter((activation) => isActivationLive(activation)),
+    [queueActivations]
+  );
   const visibleFiles = useMemo(
     () => importedFiles.filter((file) => file.status !== 'closed'),
     [importedFiles]
@@ -142,12 +148,18 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
           !failedAttemptsToday.has(order.id) &&
           !order.phoneInvalid && // number was marked "not this customer's" (ماطلبتش) - never call it
           (!order.importedFileId || openFileIds.has(order.importedFileId)) &&
+          (!order.importedFileId || liveActivations.length === 0 || liveActivations.some((activation) =>
+            activation.importedFileId === order.importedFileId &&
+            (!activation.branchName || activation.branchName === order.branchName) &&
+            (!activation.allowedUserIds.length || Boolean(currentUser?.id && activation.allowedUserIds.includes(currentUser.id))) &&
+            activation.allowedStatuses.includes(order.status)
+          )) &&
           (fileFilter === 'all' || order.importedFileId === fileFilter) &&
           (scope === 'today'
             ? (order.orderDate === todayIso || localDateIso(order.createdAt) === todayIso) && ['pending', 'in_progress', 'callback_requested'].includes(order.status)
             : order.orderDate < todayIso && order.status === 'callback_requested')
       ),
-    [orders, todayIso, scope, failedAttemptsToday, openFileIds, fileFilter]
+    [orders, todayIso, scope, failedAttemptsToday, openFileIds, fileFilter, liveActivations, currentUser?.id]
   );
 
   const branches = useMemo(() => {
@@ -349,9 +361,10 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               <option value="all">جميع الحالات ({scopedActionableOrders.length})</option>
               <option value="pending_all">المتبقي للمتابعة</option>
               <option value="pending">بانتظار الاتصال</option>
-              <option value="contacted_tamam">تم التواصل - تمام</option>
-              <option value="contacted_problem">عنده مشكلة</option>
               <option value="callback_requested">معاودة الاتصال</option>
+              <option value="no_answer">لم يرد</option>
+              <option value="unavailable">غير متاح</option>
+              <option value="not_reached">لم يتم الوصول</option>
             </select>
 
             <select

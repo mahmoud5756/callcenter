@@ -19,6 +19,7 @@ import {
   ProblemStatus,
   ProblemSource,
   ImportedFile,
+  QueueFileActivation,
   AuditLog,
   AppSettings,
   CallResult,
@@ -32,6 +33,7 @@ import {
   InboundFeedback,
   PhoneErrorReason,
 } from '../types';
+import { listQueueActivations, createQueueActivation as createQueueActivationRecord, stopQueueActivation as stopQueueActivationRecord } from '../services/queueActivations';
 import {
   supabase,
   isSupabaseConfigured,
@@ -158,6 +160,9 @@ interface AppContextType {
   customerCalls: CustomerCall[];
   callClicks: CallClick[];
   importedFiles: ImportedFile[];
+  queueActivations: QueueFileActivation[];
+  createQueueActivation: (input: { importedFileId: string; branchName?: string; mode: 'auto' | 'manual'; allowedStatuses?: OrderStatus[]; allowedUserIds?: string[]; priority?: number; durationMinutes?: number }) => Promise<{ success: boolean; error?: string; activation?: QueueFileActivation }>;
+  stopQueueActivation: (activationId: string) => Promise<{ success: boolean; error?: string }>;
   updateImportedFileStatus: (fileId: string, status: 'open' | 'closed') => Promise<{ success: boolean; error?: string }>;
   auditLogs: AuditLog[];
   branches: Branch[];
@@ -305,6 +310,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [customerCalls, setCustomerCalls] = useState<CustomerCall[]>([]);
   const [callClicks, setCallClicks] = useState<CallClick[]>([]);
   const [importedFiles, setImportedFiles] = useState<ImportedFile[]>([]);
+  const [queueActivations, setQueueActivations] = useState<QueueFileActivation[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [isLoadingData, setIsLoadingData] = useState<boolean>(true);
@@ -561,6 +567,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }))
         );
       }
+
+      const activationResult = await listQueueActivations();
+      if (activationResult.error) console.warn('Could not fetch queue activations (run db/queue_file_activations.sql):', activationResult.error);
+      else setQueueActivations(activationResult.data);
 
       // 7. Fetch Audit Logs
       const { data: auditData } = await supabase
@@ -2015,7 +2025,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // 1. Insert into imported_files
     try {
-      const { data: fileData } = await supabase
+      const { data: fileData, error: fileError } = await supabase
         .from('imported_files')
         .insert({
           file_name: fileName,
@@ -2031,11 +2041,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         .select()
         .single();
 
-      if (fileData) {
-        fileId = fileData.id;
-      }
+      if (fileError) throw new Error(fileError.message);
+      if (!fileData?.id) throw new Error('لم يتم إنشاء سجل الملف في قاعدة البيانات.');
+      fileId = fileData.id;
     } catch (e) {
       console.warn('Could not insert imported_file record:', e);
+      return { importedCount: 0, duplicateCount, validCount: 0, voidCount: 0, readCount: drafts.length, error: `تعذر إنشاء سجل الملف: ${e instanceof Error ? e.message : 'خطأ غير معروف'}` };
     }
 
     // 1b. Log the upload per branch (who uploaded what). Skipped silently if pos_uploads
@@ -2235,7 +2246,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     addAuditLog(
       'رفع ملف عملاء',
       'ملفات',
-      `تم رفع ومعالجة الملف (${fileName}) بنجاح: تم استيراد ${validDrafts.length} أوردر وتجاهل ${duplicateCount} مكرر`
+      `تم رفع ومعالجة الملف (${fileName}) بنجاح: تم استيراد ${validDrafts.length} أوردر وتجاهل ${duplicateCount} مكرر`,
+      fileId || undefined
     );
 
     return {
@@ -2267,6 +2279,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await addAuditLog(status === 'closed' ? 'قفل شيفت بالملف' : 'إعادة فتح شيفت بالملف', 'ملفات',
       `${status === 'closed' ? 'تم قفل' : 'تم إعادة فتح'} الملف ${file.fileName} (شيفت ${file.shiftDate || file.uploadDate || 'غير محدد'})`, fileId);
     return { success: true };
+  };
+
+  const createQueueActivation = async (input: {
+    importedFileId: string;
+    branchName?: string;
+    mode: 'auto' | 'manual';
+    allowedStatuses?: OrderStatus[];
+    allowedUserIds?: string[];
+    priority?: number;
+    durationMinutes?: number;
+  }) => {
+    if (!currentUser || !['admin', 'manager'].includes(currentUser.role)) {
+      return { success: false, error: 'تشغيل الملفات متاح للمدير والأدمن فقط.' };
+    }
+    const file = importedFiles.find((item) => item.id === input.importedFileId);
+    if (!file) return { success: false, error: 'الملف غير موجود.' };
+    if (file.status === 'closed') return { success: false, error: 'لا يمكن تشغيل ملف مقفول. أعد فتحه أولاً.' };
+    const result = await createQueueActivationRecord({ ...input, activatedBy: currentUser.id });
+    if (!result.success || !result.activation) return { success: false, error: result.error || 'تعذر تشغيل الملف.' };
+    setQueueActivations((prev) => [result.activation!, ...prev.filter((a) => !(a.importedFileId === input.importedFileId && (a.branchName || '') === (input.branchName || '') && !a.endedAt))]);
+    await addAuditLog(input.mode === 'auto' ? 'تشغيل شيفت تلقائيًا' : 'تشغيل شيفت يدويًا', 'queue_file_activations', `تم تشغيل الملف ${file.fileName}${input.branchName ? ` لفرع ${input.branchName}` : ''}`, result.activation.id);
+    return result;
+  };
+
+  const stopQueueActivation = async (activationId: string) => {
+    if (!currentUser || !['admin', 'manager'].includes(currentUser.role)) return { success: false, error: 'إيقاف الملفات متاح للمدير والأدمن فقط.' };
+    const result = await stopQueueActivationRecord(activationId, currentUser.id);
+    if (!result.success) return result;
+    setQueueActivations((prev) => prev.map((a) => a.id === activationId ? { ...a, mode: 'stopped', endedAt: new Date().toISOString() } : a));
+    await addAuditLog('إيقاف تشغيل شيفت', 'queue_file_activations', `تم إيقاف تشغيل التفعيل ${activationId}`, activationId);
+    return result;
   };
 
   const blockFeedbackCustomer = async (
@@ -2657,7 +2700,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         customerCalls,
         callClicks,
         importedFiles,
+        queueActivations,
         updateImportedFileStatus,
+        createQueueActivation,
+        stopQueueActivation,
         auditLogs,
         branches,
         settings,
