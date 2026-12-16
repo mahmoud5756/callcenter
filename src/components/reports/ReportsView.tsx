@@ -26,14 +26,24 @@ export const ReportsView: React.FC = () => {
   const [activeReportTab, setActiveReportTab] = useState<'daily' | 'development' | 'branch_issues' | 'weekly' | 'comparison' | 'calls' | 'problems' | 'agents' | 'branches' | 'voids' | 'all_problems' | 'dual' | 'customers'>('daily');
 
   const [customersBranch, setCustomersBranch] = useState<string>(ALL_BRANCHES);
-
-  const validOrders = allOrders.filter((o) => !o.isVoid);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const dateOf = (value: string) => value.length >= 10 ? value.slice(0, 10) : '';
+  const inDateRange = (value: string) => {
+    const date = dateOf(value);
+    return (!fromDate || date >= fromDate) && (!toDate || date <= toDate);
+  };
+  const reportOrders = allOrders.filter((o) => inDateRange(o.orderDate));
+  const reportCalls = customerCalls.filter((c) => inDateRange(c.createdAt));
+  const reportProblems = problems.filter((p) => inDateRange(p.createdAt));
+  const reportVoids = voidOrders.filter((o) => inDateRange(o.orderDate));
+  const validOrders = reportOrders.filter((o) => !o.isVoid);
 
   // 1. Agent Productivity Report Data
   const agentStats = useMemo(() => {
     const agents = users.filter((u) => u.role === 'customer_service');
     return agents.map((agent) => {
-      const calls = customerCalls.filter((c) => c.userId === agent.id);
+      const calls = reportCalls.filter((c) => c.userId === agent.id);
       const tamamCount = calls.filter((c) => c.callResult === 'tamam').length;
       const problemCount = calls.filter((c) => c.callResult === 'problem').length;
       const totalDuration = calls.reduce((acc, c) => acc + (c.callDurationSeconds || 0), 0);
@@ -49,13 +59,13 @@ export const ReportsView: React.FC = () => {
         satisfactionRate,
       };
     });
-  }, [customerCalls, users]);
+  }, [reportCalls, users]);
 
   // 2. Branch Quality & Void Rate Data
   const branchStats = useMemo(() => {
     const branchMap = new Map<string, { total: number; voids: number; problems: number; tamam: number }>();
     
-    allOrders.forEach((o) => {
+    reportOrders.forEach((o) => {
       const b = o.branchName || 'الفرع الرئيسي';
       if (!branchMap.has(b)) {
         branchMap.set(b, { total: 0, voids: 0, problems: 0, tamam: 0 });
@@ -77,12 +87,12 @@ export const ReportsView: React.FC = () => {
         problemRate,
       };
     });
-  }, [allOrders]);
+  }, [reportOrders]);
 
   // 3. Problem Types Ranking
   const problemTypeStats = useMemo(() => {
     const map = new Map<string, { count: number; source: string }>();
-    problems.forEach((p) => {
+    reportProblems.forEach((p) => {
       const key = `${p.source}:${p.type}`;
       if (!map.has(key)) {
         map.set(key, { count: 0, source: p.source });
@@ -102,7 +112,7 @@ export const ReportsView: React.FC = () => {
         };
       })
       .sort((a, b) => b.count - a.count);
-  }, [problems]);
+  }, [reportProblems]);
 
   const reportTitles: Record<typeof activeReportTab, string> = {
     daily: 'التقرير اليومي للموظفين',
@@ -134,7 +144,7 @@ export const ReportsView: React.FC = () => {
       printStructuredReport({ title: reportTitles.calls, subtitle, sections: [{
         title: `سجل المكالمات (${customerCalls.length})`,
         headers: ['التوقيت', 'الأوردر', 'العميل', 'الهاتف', 'الموظف', 'النتيجة', 'المدة (ث)', 'ملاحظات'],
-        rows: customerCalls.map((call) => [new Date(call.createdAt).toLocaleString('ar-EG'), call.orderNumber, call.customerName, call.customerPhone, call.userName, call.callResult === 'tamam' ? 'تمام' : call.callResult === 'problem' ? 'مشكلة' : call.callResult === 'no_answer' ? 'لم يرد' : call.callResult === 'unavailable' ? 'غير متاح' : 'معاودة الاتصال', call.callDurationSeconds || 0, call.notes || '-']),
+        rows: reportCalls.map((call) => [new Date(call.createdAt).toLocaleString('ar-EG'), call.orderNumber, call.customerName, call.customerPhone, call.userName, call.callResult === 'tamam' ? 'تمام' : call.callResult === 'problem' ? 'مشكلة' : call.callResult === 'no_answer' ? 'لم يرد' : call.callResult === 'unavailable' ? 'غير متاح' : 'معاودة الاتصال', call.callDurationSeconds || 0, call.notes || '-']),
       }] });
     } else if (activeReportTab === 'problems') {
       printStructuredReport({ title: reportTitles.problems, subtitle, sections: [{ title: 'ترتيب أنواع المشاكل', headers: ['الترتيب', 'المصدر', 'نوع المشكلة', 'العدد', 'النسبة'], rows: problemTypeStats.map((item, index) => [index + 1, item.source === 'call_center' ? 'كول سنتر' : 'مطعم / فرع', formatProblemType(item.type), item.count, `${item.percentage}%`]) }] });
@@ -143,10 +153,10 @@ export const ReportsView: React.FC = () => {
     } else if (activeReportTab === 'branches') {
       printStructuredReport({ title: reportTitles.branches, subtitle, sections: [{ title: 'جودة الفروع', headers: ['الفرع', 'إجمالي الطلبات', 'الطلبات الملغية', 'معدل الإلغاء', 'المشاكل', 'معدل المشاكل', 'طلبات راضية'], rows: branchStats.map((branch) => [branch.branchName, branch.total, branch.voids, `${branch.voidRate}%`, branch.problems, `${branch.problemRate}%`, branch.tamam]) }] });
     } else if (activeReportTab === 'customers') {
-      printStructuredReport({ ...buildCustomerProblemsPdf(problems, customersBranch, subtitle), orientation: 'landscape' });
+      printStructuredReport({ ...buildCustomerProblemsPdf(reportProblems, customersBranch, subtitle), orientation: 'landscape' });
     } else if (activeReportTab === 'voids') {
       const replacements = allOrders.filter((order) => order.replacementForOrderId);
-      printStructuredReport({ title: reportTitles.voids, subtitle, metrics: [{ label: 'الطلبات الملغية', value: voidOrders.length }, { label: 'طلبات بديلة', value: replacements.length }, { label: 'معدل الاسترجاع', value: `${voidOrders.length ? Math.round(replacements.length / voidOrders.length * 100) : 0}%` }], sections: [{ title: 'تفاصيل الطلبات الملغية', headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: voidOrders.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) }, { title: 'الطلبات البديلة', headers: ['التاريخ', 'الأوردر البديل', 'الأوردر الملغي', 'العميل', 'الفرع', 'القيمة'], rows: replacements.map((order) => [order.orderDate, order.orderNumber, order.replacementForOrderNumber || order.replacementForOrderId || '-', order.customerName, order.branchName, order.totalAmount]) }] });
+      printStructuredReport({ title: reportTitles.voids, subtitle, metrics: [{ label: 'الطلبات الملغية', value: reportVoids.length }, { label: 'طلبات بديلة', value: replacements.length }, { label: 'معدل الاسترجاع', value: `${reportVoids.length ? Math.round(replacements.length / reportVoids.length * 100) : 0}%` }], sections: [{ title: 'تفاصيل الطلبات الملغية', headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: reportVoids.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) }, { title: 'الطلبات البديلة', headers: ['التاريخ', 'الأوردر البديل', 'الأوردر الملغي', 'العميل', 'الفرع', 'القيمة'], rows: replacements.map((order) => [order.orderDate, order.orderNumber, order.replacementForOrderNumber || order.replacementForOrderId || '-', order.customerName, order.branchName, order.totalAmount]) }] });
     } else {
       const groups = buildGroups(problems);
       const selectedGroups = activeReportTab === 'dual' ? groups.filter((group) => group.restaurant > 0 && group.callCenter > 0) : groups;
@@ -220,7 +230,7 @@ export const ReportsView: React.FC = () => {
         { label: 'مكالمات اليوم', value: todayCalls.length },
         { label: 'المشاكل المسجلة', value: problems.length },
         { label: 'طلبات مفتوحة للمتابعة', value: openCount },
-        { label: 'طلبات ملغية / بدائل', value: `${voidOrders.length} / ${replacements.length}` },
+        { label: 'طلبات ملغية / بدائل', value: `${reportVoids.length} / ${replacements.length}` },
       ],
       sections: [
         { title: `ملخص اليوم (${dateIso})`, headers: ['الموظف', 'محاولات', 'تمام', 'مشاكل', 'لم يرد', 'غير متاح', 'معاودة اتصال'], rows: dailyEmployeeRows },
@@ -233,9 +243,9 @@ export const ReportsView: React.FC = () => {
         { title: 'ملخص المشاكل مجمعة حسب العميل', headers: ['العميل', 'الهاتف', 'إجمالي المشاكل', 'مشاكل مطعم', 'مشاكل كول سنتر'], rows: issueGroups.map((group) => [group.name, group.phone, group.items.length, group.restaurant, group.callCenter]) },
         { title: 'العملاء أصحاب المشاكل من أكثر من جهة', headers: ['العميل', 'الهاتف', 'مشاكل المطعم', 'مشاكل الكول سنتر', 'إجمالي المشاكل'], rows: dualGroups.map((group) => [group.name, group.phone, group.restaurant, group.callCenter, group.items.length]) },
         { title: `تفاصيل سجل المشاكل (${problems.length})`, headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'المصدر', 'نوع المشكلة', 'التفاصيل', 'الحالة', 'الحل', 'التعويض', 'سُجلت بواسطة'], rows: issueRows(problems) },
-        { title: `الأوردرات الملغية (${voidOrders.length})`, headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: voidOrders.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) },
+        { title: `الأوردرات الملغية (${reportVoids.length})`, headers: ['التاريخ', 'الأوردر', 'العميل', 'الهاتف', 'الفرع', 'سبب الإلغاء', 'المتابعة'], rows: reportVoids.map((order) => [order.orderDate, order.orderNumber, order.customerName, order.customerPhone, order.branchName, order.voidReason || '-', order.voidFollowUpStatus || '-']) },
         { title: `الطلبات البديلة (${replacements.length})`, headers: ['التاريخ', 'الأوردر البديل', 'الأوردر الملغي', 'العميل', 'الفرع', 'القيمة'], rows: replacements.map((order) => [order.orderDate, order.orderNumber, order.replacementForOrderNumber || order.replacementForOrderId || '-', order.customerName, order.branchName, order.totalAmount]) },
-        { title: `سجل المكالمات (${customerCalls.length})`, headers: ['التوقيت', 'الأوردر', 'العميل', 'الهاتف', 'الموظف', 'النتيجة', 'المدة (ث)', 'ملاحظات'], rows: customerCalls.map((call) => [new Date(call.createdAt).toLocaleString('ar-EG'), call.orderNumber, call.customerName, call.customerPhone, call.userName, callLabel(call.callResult), call.callDurationSeconds || 0, call.notes || '-']) },
+        { title: `سجل المكالمات (${customerCalls.length})`, headers: ['التوقيت', 'الأوردر', 'العميل', 'الهاتف', 'الموظف', 'النتيجة', 'المدة (ث)', 'ملاحظات'], rows: reportCalls.map((call) => [new Date(call.createdAt).toLocaleString('ar-EG'), call.orderNumber, call.customerName, call.customerPhone, call.userName, callLabel(call.callResult), call.callDurationSeconds || 0, call.notes || '-']) },
       ],
     });
   };
@@ -266,9 +276,9 @@ export const ReportsView: React.FC = () => {
                 </button>
                 <button
                   onClick={() =>
-                    activeReportTab === 'customers' ? exportCustomerProblemsCsv(problems, customersBranch)
-                    : activeReportTab === 'all_problems' ? exportAllProblemsCsv(problems)
-                    : activeReportTab === 'dual' ? exportDualSourceCsv(problems)
+                    activeReportTab === 'customers' ? exportCustomerProblemsCsv(reportProblems, customersBranch)
+                    : activeReportTab === 'all_problems' ? exportAllProblemsCsv(reportProblems)
+                    : activeReportTab === 'dual' ? exportDualSourceCsv(reportProblems)
                     : exportCsvReport(activeReportTab === 'calls' ? 'calls' : activeReportTab === 'problems' ? 'problems' : activeReportTab === 'voids' ? 'voids' : 'orders')
                   }
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
@@ -286,6 +296,14 @@ export const ReportsView: React.FC = () => {
               <DownloadIcon size={15} /><span>PDF شامل</span>
             </button>
           </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-end gap-3 rounded-2xl border border-red-100 bg-red-50/50 p-3">
+          <div className="text-xs font-black text-red-800">فلتر تاريخ التقارير</div>
+          <label className="grid gap-1 text-[11px] font-bold text-slate-600">من تاريخ<input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs" /></label>
+          <label className="grid gap-1 text-[11px] font-bold text-slate-600">إلى تاريخ<input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs" /></label>
+          {(fromDate || toDate) && <button type="button" onClick={() => { setFromDate(''); setToDate(''); }} className="h-9 rounded-xl px-3 text-xs font-bold text-red-700 hover:bg-red-100">مسح التاريخ</button>}
+          <span className="text-[11px] font-bold text-slate-500">{fromDate || 'البداية'} إلى {toDate || 'النهاية'} — يتم استخدامه في التقرير والتصدير</span>
         </div>
 
         {/* Report Tabs */}
@@ -327,7 +345,7 @@ export const ReportsView: React.FC = () => {
       )}
 
       {activeReportTab === 'branch_issues' && <BranchIssuesReport />}
-      {activeReportTab === 'development' && <DevelopmentReport orders={allOrders} problems={problems} calls={customerCalls} users={users} currentUserName={currentUser?.name || ''} />}
+      {activeReportTab === 'development' && <DevelopmentReport orders={reportOrders} problems={reportProblems} calls={reportCalls} users={users} currentUserName={currentUser?.name || ''} />}
 
       {activeReportTab === 'weekly' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
@@ -362,7 +380,7 @@ export const ReportsView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {customerCalls.map((call) => (
+                {reportCalls.map((call) => (
                   <tr key={call.id} className="hover:bg-slate-50 transition-colors">
                     <td className="p-3 font-mono font-bold text-slate-900">
                       #{call.orderNumber}
@@ -536,7 +554,7 @@ export const ReportsView: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-4 bg-red-50 rounded-xl border border-red-100">
               <span className="text-xs font-bold text-red-700">إجمالي الطلبات الملغية</span>
-              <div className="text-2xl font-black text-red-900 mt-1">{voidOrders.length}</div>
+              <div className="text-2xl font-black text-red-900 mt-1">{reportVoids.length}</div>
             </div>
             <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-100">
               <span className="text-xs font-bold text-emerald-700">أوردرات تم استرجاعها ببديل</span>
@@ -547,9 +565,9 @@ export const ReportsView: React.FC = () => {
             <div className="p-4 bg-blue-50 rounded-xl border border-blue-100">
               <span className="text-xs font-bold text-blue-700">معدل الاسترجاع والإنقاذ</span>
               <div className="text-2xl font-black text-blue-900 mt-1">
-                {voidOrders.length > 0
+                {reportVoids.length > 0
                   ? Math.round(
-                      (allOrders.filter((o) => o.replacementForOrderId).length / voidOrders.length) * 100
+                      (allOrders.filter((o) => o.replacementForOrderId).length / reportVoids.length) * 100
                     )
                   : 0}
                 %
@@ -558,9 +576,9 @@ export const ReportsView: React.FC = () => {
           </div>
         </div>
       )}
-      {activeReportTab === 'all_problems' && <AllProblemsReport problems={problems} />}
-      {activeReportTab === 'customers' && <CustomerProblemsReport problems={problems} branch={customersBranch} onBranchChange={setCustomersBranch} />}
-      {activeReportTab === 'dual' && <DualSourceReport problems={problems} />}
+      {activeReportTab === 'all_problems' && <AllProblemsReport problems={reportProblems} />}
+      {activeReportTab === 'customers' && <CustomerProblemsReport problems={reportProblems} branch={customersBranch} onBranchChange={setCustomersBranch} />}
+      {activeReportTab === 'dual' && <DualSourceReport problems={reportProblems} />}
     </div>
   );
 };
