@@ -18,6 +18,7 @@ import {
   ZapIcon,
   StarIcon,
   SparklesIcon,
+  ShieldIcon,
 } from '../icons/SvgIcons';
 import {
   CallResult,
@@ -34,6 +35,7 @@ import { CustomerProblemHistory } from '../customers/CustomerProblemHistory';
 import { formatCompensationType } from '../../services/compensationHelpers';
 import { findReplacementOrder } from '../../services/archiveRules';
 import { CompensationPicker } from '../common/CompensationPicker';
+import { alertDialog, promptDialog, confirmDialog } from '../../services/dialogs';
 import { ProblemTypePicker, ProblemItem } from '../common/ProblemTypePicker';
 import {
   CompensationChoice,
@@ -55,6 +57,7 @@ export const CustomerCallModal: React.FC = () => {
     problems,
     currentUser,
     settings,
+    blockFeedbackCustomer,
   } = useApp();
 
   const savingRef = useRef(false);
@@ -192,6 +195,18 @@ export const CustomerCallModal: React.FC = () => {
       unlockOrder(order.id);
     }
     setActiveCallModalOrderId(null);
+  };
+
+  const handleBlockCustomer = async () => {
+    if (!order) return;
+    const who = order.customerName || order.customerPhone;
+    if (!(await confirmDialog(`حظر العميل ${who} من المتابعة والاتصال مستقبلاً؟`, { confirmLabel: 'متابعة' }))) return;
+    const reason = (await promptDialog('سبب الحظر (مثال: إساءة أو ألفاظ غير لائقة):', 'سلوك غير لائق أثناء المكالمة', { title: 'سبب الحظر', tone: 'danger', confirmLabel: 'حظر العميل' }))?.trim();
+    if (!reason) return;
+    const result = await blockFeedbackCustomer(order.customerPhone, order.customerName, reason);
+    if (!result.success) { void alertDialog(result.error || 'تعذر حظر العميل'); return; }
+    if (result.savedLocally) void alertDialog('تم الحظر في الجلسة الحالية فقط؛ شغّل db/feedback_blocklist.sql لحفظه في Supabase.');
+    handleClose();
   };
 
   const handleConfirmCompensation = async () => {
@@ -1029,13 +1044,24 @@ export const CustomerCallModal: React.FC = () => {
 
         {/* Modal Bottom Sticky Actions */}
         <div className="bg-slate-50 border-t border-slate-200 p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-xl cursor-pointer hover:bg-slate-200/50 transition-colors"
-          >
-            إلغاء وإغلاق
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-xl cursor-pointer hover:bg-slate-200/50 transition-colors"
+            >
+              إلغاء وإغلاق
+            </button>
+            <button
+              type="button"
+              onClick={handleBlockCustomer}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-xl cursor-pointer transition-colors"
+              title="حظر العميل من المتابعة والاتصال مستقبلاً"
+            >
+              <ShieldIcon size={14} />
+              <span>حظر العميل</span>
+            </button>
+          </div>
 
           <div className="flex items-center gap-2.5">
             <button

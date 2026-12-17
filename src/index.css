@@ -126,6 +126,46 @@
     color: #64748b;
   }
 
+
+  .boot-screen {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 24px;
+    text-align: center;
+    background:
+      radial-gradient(ellipse 60% 45% at 50% 0%, rgba(179,38,43,.10), transparent 70%),
+      #f8fafc;
+  }
+  .boot-card {
+    width: min(340px, 100%);
+    padding: 34px 28px 30px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 28px;
+    box-shadow: 0 20px 50px -24px rgba(15,23,42,.22);
+    animation: boot-in .35s ease-out both;
+  }
+  .boot-logo-wrap { position: relative; display: grid; place-items: center; width: 104px; height: 104px; }
+  .boot-logo { width: 84px; height: 84px; border-radius: 24px; object-fit: cover; box-shadow: 0 8px 20px -8px rgba(129,1,2,.55); }
+  .boot-ring {
+    position: absolute; inset: 0; border-radius: 32px;
+    border: 2px solid rgba(179,38,43,.35);
+    animation: boot-ring 1.8s ease-out infinite;
+  }
+  .boot-title { margin-top: 20px; font-size: 16px; font-weight: 800; color: #0f172a; }
+  .boot-detail { margin-top: 4px; font-size: 12px; color: #64748b; }
+  .boot-bar { position: relative; margin-top: 22px; width: 100%; height: 4px; overflow: hidden; border-radius: 999px; background: #f1f5f9; }
+  .boot-bar i { position: absolute; inset-block: 0; width: 38%; border-radius: 999px; background: linear-gradient(90deg, #b3262b, #e56a6d); animation: boot-bar 1.3s ease-in-out infinite; }
+  .boot-brand { font-size: 10px; font-weight: 700; letter-spacing: .08em; color: #94a3b8; }
+  .boot-brand i { padding-inline: 4px; color: #b3262b; font-style: normal; }
+
   .loading-inline {
     display: flex;
     align-items: center;
@@ -287,3 +327,8 @@
 }
 
 @keyframes dlgIn { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+
+@keyframes boot-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes boot-ring { 0% { transform: scale(.88); opacity: .9; } 100% { transform: scale(1.22); opacity: 0; } }
+@keyframes boot-bar { 0% { inset-inline-start: -40%; } 100% { inset-inline-start: 102%; } }
+@media (prefers-reduced-motion: reduce) { .boot-ring, .boot-bar i { animation: none; } .boot-bar i { inset-inline-start: 31%; } }
