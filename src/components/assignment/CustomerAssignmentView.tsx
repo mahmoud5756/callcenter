@@ -9,29 +9,62 @@ import {
   FilterIcon,
 } from '../icons/SvgIcons';
 import { ZeroState } from '../common/ZeroState';
+import { alertDialog } from '../../services/dialogs';
+import { buildOpenFileIdSet, isOrderInOpenShift } from '../../services/queueRules';
+
+// Orders that still need a call. Anything else (done, void, not reached...) is not "work to distribute".
+const WAITING_STATUSES = ['pending', 'in_progress', 'callback_requested'];
+const DONE_STATUSES = ['contacted_tamam', 'contacted_problem'];
+const JUNK_BRANCH = /TOTAL|المجموع|الاجمالي|الإجمالي/i;
 
 export const CustomerAssignmentView: React.FC = () => {
-  const { allOrders, users, assignOrdersToUser, autoDistributeOrders, updateAgentBranches } = useApp();
+  const { allOrders, users, importedFiles, assignOrdersToUser, autoDistributeOrders, updateAgentBranches } = useApp();
 
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [targetUserId, setTargetUserId] = useState<string>('');
   const [filterType, setFilterType] = useState<'all' | 'unassigned' | 'assigned'>('unassigned');
   const [searchTerm, setSearchTerm] = useState('');
+  const [fileFilter, setFileFilter] = useState<string>('all');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
-  const validOrders = useMemo(() => allOrders.filter((o) => !o.isVoid), [allOrders]);
+  // Only live work belongs here: open shifts, not void, not blocked, not a wrong number.
+  // Orders of closed shifts and old finished orders are left out completely.
+  const openFileIds = useMemo(() => buildOpenFileIdSet(importedFiles), [importedFiles]);
+  const validOrders = useMemo(
+    () =>
+      allOrders.filter(
+        (o) =>
+          !o.isVoid &&
+          !o.phoneInvalid &&
+          isOrderInOpenShift(o, openFileIds) &&
+          // an order without a file only counts while it is still waiting for a call
+          (o.importedFileId ? true : WAITING_STATUSES.includes(o.status))
+      ),
+    [allOrders, openFileIds]
+  );
+  const openShiftOptions = useMemo(() => {
+    const branchesByFile = new Map<string, Set<string>>();
+    validOrders.forEach((o) => {
+      if (!o.importedFileId) return;
+      (branchesByFile.get(o.importedFileId) || branchesByFile.set(o.importedFileId, new Set()).get(o.importedFileId)!).add(o.branchName);
+    });
+    return importedFiles
+      .filter((f) => f.status !== 'closed' && branchesByFile.has(f.id))
+      .sort((a, b) => String(b.shiftDate || '').localeCompare(String(a.shiftDate || '')))
+      .map((f) => ({ id: f.id, label: `${Array.from(branchesByFile.get(f.id) || []).join('، ')} — ${f.shiftDate || f.uploadDate || ''}` }));
+  }, [importedFiles, validOrders]);
   const activeAgents = useMemo(() => users.filter((u) => u.role === 'customer_service' && u.isActive), [users]);
 
   if (validOrders.length === 0) {
-    return <ZeroState title="لا توجد بيانات حتى الآن. ابدأ برفع ملف العملاء" />;
+    return <ZeroState title="لا توجد أوردرات في شيفتات مفتوحة حالياً" description="الشيفتات المقفولة لا تظهر هنا. ارفع ملف جديد أو أعد فتح شيفت من «ملفات الشيفتات»." />;
   }
 
   // Workload summary per agent
   const agentWorkload = activeAgents.map((agent) => {
     const assigned = validOrders.filter((o) => o.assignedToUserId === agent.id);
-    const completed = assigned.filter(
-      (o) => o.status === 'contacted_tamam' || o.status === 'contacted_problem'
-    );
-    const remaining = assigned.length - completed.length;
+    const completed = assigned.filter((o) => DONE_STATUSES.includes(o.status));
+    const remaining = assigned.filter((o) => WAITING_STATUSES.includes(o.status)).length;
 
     return {
       agent,
@@ -41,7 +74,7 @@ export const CustomerAssignmentView: React.FC = () => {
     };
   });
 
-  const unassignedCount = validOrders.filter((o) => !o.assignedToUserId).length;
+  const unassignedCount = validOrders.filter((o) => !o.assignedToUserId && WAITING_STATUSES.includes(o.status)).length;
 
   const filteredOrders = validOrders.filter((order) => {
     const matchSearch =
@@ -53,10 +86,12 @@ export const CustomerAssignmentView: React.FC = () => {
       filterType === 'all'
         ? true
         : filterType === 'unassigned'
-        ? !order.assignedToUserId
+        ? !order.assignedToUserId && WAITING_STATUSES.includes(order.status)
         : Boolean(order.assignedToUserId);
 
-    return matchSearch && matchType;
+    const matchFile = fileFilter === 'all' || order.importedFileId === fileFilter;
+
+    return matchSearch && matchType && matchFile;
   });
 
   const handleSelectAll = (checked: boolean) => {
@@ -73,15 +108,42 @@ export const CustomerAssignmentView: React.FC = () => {
     );
   };
 
-  const handleManualAssign = () => {
-    if (selectedOrderIds.length === 0 || !targetUserId) return;
-    assignOrdersToUser(selectedOrderIds, targetUserId);
-    setSelectedOrderIds([]);
+  const report = (r: { success: boolean; savedCount: number; failedCount: number; error?: string }, what: string) => {
+    if (r.success) {
+      setNotice(
+        r.savedCount > 0
+          ? { tone: 'ok', text: `تم ${what} (${r.savedCount}) أوردر وحفظه في قاعدة البيانات.` }
+          : { tone: 'ok', text: 'مفيش أوردرات جاهزة للتوزيع حالياً.' }
+      );
+    } else {
+      const text = `${what}: اتحفظ ${r.savedCount} وفشل ${r.failedCount}. ${r.error || ''}`.trim();
+      setNotice({ tone: 'error', text });
+      void alertDialog(text, { title: 'التوزيع لم يكتمل', tone: 'error' });
+    }
   };
 
-  const handleAutoDistribute = () => {
-    autoDistributeOrders(selectedOrderIds.length > 0 ? selectedOrderIds : undefined);
-    setSelectedOrderIds([]);
+  const handleManualAssign = async () => {
+    if (busy || selectedOrderIds.length === 0 || !targetUserId) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      report(await assignOrdersToUser(selectedOrderIds, targetUserId), 'تخصيص');
+      setSelectedOrderIds([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAutoDistribute = async () => {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      report(await autoDistributeOrders(selectedOrderIds.length > 0 ? selectedOrderIds : undefined), 'توزيع');
+      setSelectedOrderIds([]);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -109,17 +171,25 @@ export const CustomerAssignmentView: React.FC = () => {
           <button
             type="button"
             onClick={handleAutoDistribute}
-            disabled={activeAgents.length === 0}
+            disabled={activeAgents.length === 0 || busy}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50"
           >
             <RefreshCwIcon size={16} />
             <span>
-              {selectedOrderIds.length > 0
+              {busy
+                ? 'جاري التوزيع…'
+                : selectedOrderIds.length > 0
                 ? `توزيع (${selectedOrderIds.length}) المحددين بالتساوي`
                 : 'توزيع غير المخصصين بالتساوي'}
             </span>
           </button>
         </div>
+
+        {notice && (
+          <div className={`mt-4 rounded-xl border px-4 py-2.5 text-xs font-bold ${notice.tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}`}>
+            {notice.text}
+          </div>
+        )}
 
         {/* Branch -> Agent mapping */}
         <div className="mt-5 pt-4 border-t border-slate-100">
@@ -127,7 +197,7 @@ export const CustomerAssignmentView: React.FC = () => {
           <p className="text-xs text-slate-500 mb-3">اختار الفروع اللي كل موظف مسؤول عنها. التوزيع التلقائي هيوزع أوردرات كل فرع على موظفيه بس. الموظف من غير فروع بياخد من الفروع اللي مالهاش موظف.</p>
           <div className="space-y-2">
             {activeAgents.map((agent) => {
-              const branchNames = Array.from(new Set(allOrders.map((o) => o.branchName).filter(Boolean)));
+              const branchNames = Array.from(new Set(validOrders.map((o) => (o.branchName || '').trim()).filter((b) => b && !JUNK_BRANCH.test(b))));
               const mine = agent.assignedBranches || [];
               return (
                 <div key={agent.id} className="flex flex-wrap items-center gap-2">
@@ -196,6 +266,17 @@ export const CustomerAssignmentView: React.FC = () => {
               <option value="assigned">المخصصين مسبقاً</option>
               <option value="all">عرض الكل ({validOrders.length})</option>
             </select>
+
+            <select
+              value={fileFilter}
+              onChange={(e) => { setFileFilter(e.target.value); setSelectedOrderIds([]); }}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
+            >
+              <option value="all">كل الشيفتات المفتوحة ({openShiftOptions.length})</option>
+              {openShiftOptions.map((f) => (
+                <option key={f.id} value={f.id}>{f.label}</option>
+              ))}
+            </select>
           </div>
 
           {/* Manual assign dropdown */}
@@ -216,7 +297,7 @@ export const CustomerAssignmentView: React.FC = () => {
             <button
               type="button"
               onClick={handleManualAssign}
-              disabled={selectedOrderIds.length === 0 || !targetUserId}
+              disabled={busy || selectedOrderIds.length === 0 || !targetUserId}
               className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl transition-all disabled:opacity-40 cursor-pointer"
             >
               تخصيص ({selectedOrderIds.length}) للموظف
@@ -312,6 +393,14 @@ export const CustomerAssignmentView: React.FC = () => {
                           ? 'تم التواصل (تمام)'
                           : order.status === 'contacted_problem'
                           ? 'تم التواصل (مشكلة)'
+                          : order.status === 'callback_requested'
+                          ? 'معاودة الاتصال'
+                          : order.status === 'in_progress'
+                          ? 'قيد الاتصال'
+                          : order.status === 'no_answer'
+                          ? 'لم يرد'
+                          : order.status === 'unavailable'
+                          ? 'غير متاح'
                           : order.status}
                       </span>
                     </td>

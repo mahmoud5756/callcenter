@@ -5,7 +5,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { ResetPasswordScreen } from './components/auth/ResetPasswordScreen';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
-import { canAccessTab } from './services/permissions';
+import { canAccessTab, usePermissionConfig } from './services/permissions';
 import { CustomerCallModal } from './components/calls/CustomerCallModal';
 import { InboundComplaintModal } from './components/complaints/InboundComplaintModal';
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -29,13 +29,14 @@ import { LoadingState } from './components/common/LoadingState';
 const MainLayout: React.FC = () => {
   const { currentUser, activeTab, setActiveTab, authReady, recoveryMode, isLoadingData } = useApp();
   const [complaintOpen, setComplaintOpen] = useState(false);
+  const permissionConfig = usePermissionConfig();
 
   // Route guard: never stay on a tab the current role may not open
   useEffect(() => {
-    if (currentUser && !canAccessTab(currentUser.role, activeTab)) {
+    if (currentUser && !canAccessTab(currentUser, activeTab, permissionConfig)) {
       setActiveTab('dashboard');
     }
-  }, [currentUser, activeTab, setActiveTab]);
+  }, [currentUser, activeTab, setActiveTab, permissionConfig]);
 
   if (!authReady) {
     return <LoadingState fullScreen label="جاري التحقق من الجلسة…" detail="بنجهّز دخولك بأمان" />;
@@ -54,7 +55,7 @@ const MainLayout: React.FC = () => {
   }
 
   const renderActiveView = () => {
-    if (!canAccessTab(currentUser.role, activeTab)) {
+    if (!canAccessTab(currentUser, activeTab, permissionConfig)) {
       return <DashboardView />;
     }
     switch (activeTab) {

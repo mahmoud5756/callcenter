@@ -84,6 +84,8 @@ export interface Order {
   assignedAt?: string;
   items: OrderItem[];
   importedFileId?: string;
+  /** position of the order inside the uploaded PDF (0 = first). Used to keep the queue in PDF order. */
+  pdfSeq?: number;
   uploadId?: string;
   createdAt: string;
   

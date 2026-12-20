@@ -25,6 +25,7 @@ import { formatCompensationType } from '../../services/compensationHelpers';
 import { findReplacementOrder } from '../../services/archiveRules';
 import { LoadingState } from '../common/LoadingState';
 import { confirmDialog, alertDialog, promptDialog } from '../../services/dialogs';
+import { hasPermission, usePermissionConfig } from '../../services/permissions';
 
 const QUEUE_BATCH_SIZE = 24;
 
@@ -89,7 +90,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [fileFilter, setFileFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
-  const [sortMode, setSortMode] = useState<'algorithm' | 'time' | 'amount'>('algorithm');
+  const [sortMode, setSortMode] = useState<'pdf' | 'algorithm' | 'time' | 'amount'>('pdf');
   const [viewLayout, setViewLayout] = useState<'cards' | 'table'>('cards');
   const [visibleCount, setVisibleCount] = useState(QUEUE_BATCH_SIZE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -124,6 +125,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
       return callDate === todayIso && (call.callResult === 'no_answer' || call.callResult === 'unavailable');
     })
     .map((call) => call.orderId)), [customerCalls, todayIso]);
+  const permissionConfig = usePermissionConfig();
   const openFileIds = useMemo(
     () => new Set(importedFiles.filter((file) => file.status !== 'closed').map((file) => file.id)),
     [importedFiles]
@@ -202,7 +204,21 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
       return matchSearch && matchStatus && matchBranch && matchPriority;
     });
 
-    if (sortMode === 'algorithm') {
+    if (sortMode === 'pdf') {
+      // Files in upload order (oldest shift first), inside each file exactly the PDF order.
+      const fileRank = new Map<string, number>();
+      [...importedFiles]
+        .sort((a, b) => String(a.shiftDate || '').localeCompare(String(b.shiftDate || '')) || String(a.importedAt || '').localeCompare(String(b.importedAt || '')))
+        .forEach((f, i) => fileRank.set(f.id, i));
+      const num = (v: string) => { const n = parseInt(String(v).replace(/\D/g, ''), 10); return Number.isNaN(n) ? 0 : n; };
+      result.sort((a, b) =>
+        (fileRank.get(a.importedFileId || '') ?? 1e9) - (fileRank.get(b.importedFileId || '') ?? 1e9) ||
+        (a.pdfSeq ?? 1e9) - (b.pdfSeq ?? 1e9) ||
+        // orders uploaded before this feature have no position: oldest time, then order number
+        a.orderTime.localeCompare(b.orderTime) ||
+        num(a.orderNumber) - num(b.orderNumber)
+      );
+    } else if (sortMode === 'algorithm') {
       result.sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0));
     } else if (sortMode === 'time') {
       result.sort((a, b) => b.orderTime.localeCompare(a.orderTime));
@@ -211,7 +227,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
     }
 
     return result;
-  }, [scopedActionableOrders, searchTerm, statusFilter, branchFilter, fileFilter, priorityFilter, sortMode]);
+  }, [scopedActionableOrders, searchTerm, statusFilter, branchFilter, fileFilter, priorityFilter, sortMode, importedFiles]);
 
   useEffect(() => {
     setVisibleCount(QUEUE_BATCH_SIZE);
@@ -318,7 +334,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
             {[...visibleFiles]
               .sort((a, b) => String(b.shiftDate || '').localeCompare(String(a.shiftDate || '')))
               .map((file) => {
-                const canEnd = ['admin', 'manager'].includes(currentUser?.role || '') || fileOptions.some((f) => f.id === file.id);
+                const canEnd = hasPermission(currentUser, 'end_shift', permissionConfig) && (['admin', 'manager'].includes(currentUser?.role || '') || fileOptions.some((f) => f.id === file.id));
                 const label = Array.from(fileBranchMap.get(file.id) || []).join('، ') || file.fileName;
                 return (
                   <div key={file.id} className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-2xl bg-slate-50 border border-slate-200">
@@ -453,7 +469,8 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
                   const file = importedFiles.find((item) => item.id === fileFilter);
                   if (!file) return null;
                   const nextStatus = file.status === 'closed' ? 'open' : 'closed';
-                  if (nextStatus === 'open' && !['admin', 'manager'].includes(currentUser?.role || '')) return null;
+                  if (nextStatus === 'open' && !hasPermission(currentUser, 'reopen_shift', permissionConfig)) return null;
+                  if (nextStatus === 'closed' && !hasPermission(currentUser, 'end_shift', permissionConfig)) return null;
                   return <button type="button" onClick={async () => {
                     const ok = await confirmDialog(nextStatus === 'closed' ? `إنهاء الشيفت؟ الملف ${file.fileName} هيتشال من الطابور.` : `إعادة فتح الملف ${file.fileName}؟`);
                     if (!ok) return;
@@ -490,6 +507,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               onChange={(e) => setSortMode(e.target.value as any)}
               className="px-3 py-1.5 bg-slate-50 text-slate-800 border border-slate-200 rounded-xl font-bold text-xs focus:outline-none"
             >
+              <option value="pdf">ترتيب ملف الـPDF</option>
               <option value="algorithm">الخوارزمية الذكية</option>
               <option value="time">توقيت الطلب (الأحدث)</option>
               <option value="amount">قيمة الطلب (الأعلى)</option>
@@ -506,7 +524,7 @@ export const CallQueueView: React.FC<CallQueueViewProps> = ({ scope = 'today' })
               {scope === 'today' ? 'طابور المكالمات الأساسي' : 'متابعة الطلبات السابقة'} ({filteredOrders.length})
             </h2>
             <span className="text-xs text-slate-500">
-              {currentUser?.role === 'customer_service'
+              {currentUser?.role === 'customer_service' && !hasPermission(currentUser, 'see_all_orders', permissionConfig)
                 ? 'العملاء المسندين إليك'
                 : 'جميع عملاء المنظومة'}
             </span>

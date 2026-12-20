@@ -312,6 +312,7 @@ export const transformOrderFromDb = (row: any, profilesMap: Map<string, string>)
         }))
       : [],
     importedFileId: row.imported_file_id || undefined,
+    pdfSeq: typeof row.pdf_seq === 'number' ? row.pdf_seq : undefined,
     uploadId: row.upload_id || undefined,
     createdAt: row.created_at || new Date().toISOString(),
   };

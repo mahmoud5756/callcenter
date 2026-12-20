@@ -1,6 +1,8 @@
 import React from 'react';
 import { useApp, NavigationTab } from '../../context/AppContext';
 import { buildLinkedReorderSet, isVoidResolved } from '../../services/archiveRules';
+import { canAccessTab, usePermissionConfig } from '../../services/permissions';
+import { buildOpenFileIdSet, isOrderCallable } from '../../services/queueRules';
 import {
   BarChartIcon,
   PhoneCallIcon,
@@ -35,7 +37,9 @@ export const Sidebar: React.FC = () => {
     voidOrders,
     allOrders,
     problems,
+    importedFiles,
   } = useApp();
+  const permissionConfig = usePermissionConfig();
 
   const activeVoidCount = React.useMemo(() => {
     const linked = buildLinkedReorderSet(allOrders);
@@ -48,14 +52,16 @@ export const Sidebar: React.FC = () => {
   const localNow = new Date();
   const todayIso = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
 
+  // Counters follow the same rule as the queue: closed shifts / wrong numbers never count.
+  const openFileIds = React.useMemo(() => buildOpenFileIdSet(importedFiles), [importedFiles]);
   const pendingCallsCount = orders.filter(
-    (o) => (o.status === 'pending' || o.status === 'callback_requested') && o.orderDate === todayIso
+    (o) => (o.status === 'pending' || o.status === 'callback_requested') && isOrderCallable(o, openFileIds) && (o.importedFileId ? true : o.orderDate === todayIso)
   ).length;
 
   // Only explicit callback requests remain in the previous-orders follow-up tab.
   // Untouched old orders are closed by stage 3 as not_reached.
   const previousPendingCount = orders.filter(
-    (o) => isPendingStatus(o) && o.orderDate < todayIso
+    (o) => isPendingStatus(o) && o.orderDate < todayIso && isOrderCallable(o, openFileIds)
   ).length;
 
   const openProblemsCount = problems.filter(
@@ -163,8 +169,13 @@ export const Sidebar: React.FC = () => {
   ];
 
   const allowedItems = navItems.filter((item) => {
+    if (!currentUser) return false;
+    // Delegable tabs (assignment, reports, closing, import) follow the admin-controlled permissions.
+    if (['assignment', 'reports', 'closing', 'import'].includes(item.id)) {
+      return canAccessTab(currentUser, item.id, permissionConfig);
+    }
     if (!item.roles) return true;
-    return currentUser ? item.roles.includes(currentUser.role) : false;
+    return item.roles.includes(currentUser.role);
   });
 
   return (

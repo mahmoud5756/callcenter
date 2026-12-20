@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { hasPermission, usePermissionConfig } from '../../services/permissions';
 import { useApp } from '../../context/AppContext';
 import type { ImportedFile, Order } from '../../types';
 import { confirmDialog, alertDialog } from '../../services/dialogs';
@@ -26,6 +27,9 @@ export const ShiftFilesView: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const isManager = ['admin', 'manager'].includes(currentUser?.role || '');
   const isAdmin = currentUser?.role === 'admin';
+  const permissionConfig = usePermissionConfig();
+  const mayEndShift = hasPermission(currentUser, 'end_shift', permissionConfig);
+  const mayReopenShift = hasPermission(currentUser, 'reopen_shift', permissionConfig);
   const mine = useMemo(() => new Set((currentUser?.assignedBranches || []).map((b) => b.trim())), [currentUser?.assignedBranches]);
 
   const ordersByFile = useMemo(() => {
@@ -96,7 +100,7 @@ export const ShiftFilesView: React.FC = () => {
           const branchLabel = Array.from(new Set(os.map((o) => (o.branchName || 'الرئيسي').trim()))).join('، ') || f.fileName;
           const hasData = os.length > 0;
           const used = os.some((o) => calledOrderIds.has(o.id));
-          const canEnd = f.status !== 'closed'; // the server re-checks branch ownership for customer service
+          const canEnd = f.status !== 'closed' && mayEndShift; // the server re-checks branch ownership for customer service
           return (
             <div key={f.id} className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-4 space-y-3">
               <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -112,7 +116,7 @@ export const ShiftFilesView: React.FC = () => {
                 </div>
                 <div className="flex gap-2 flex-wrap">
                   {canEnd && <button type="button" disabled={busyId === f.id} onClick={() => endShift(f, branchLabel)} className="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-700 disabled:opacity-50">إنهاء الشيفت</button>}
-                  {f.status === 'closed' && isManager && <button type="button" disabled={busyId === f.id} onClick={() => reopen(f, branchLabel)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50">إعادة فتح</button>}
+                  {f.status === 'closed' && mayReopenShift && <button type="button" disabled={busyId === f.id} onClick={() => reopen(f, branchLabel)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50">إعادة فتح</button>}
                   {isAdmin && !used && <button type="button" disabled={busyId === f.id} onClick={() => remove(f, branchLabel)} className="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-bold hover:bg-red-100 disabled:opacity-50" title="الملف ماحدش اتصل على أوردراته">مسح الملف</button>}
                 </div>
               </div>

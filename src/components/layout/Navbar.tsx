@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { buildOpenFileIdSet, isOrderCallable } from '../../services/queueRules';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import {
   LogOutIcon,
@@ -18,6 +19,7 @@ export const Navbar: React.FC<{ onNewComplaint?: () => void }> = ({ onNewComplai
     settings,
     allOrders,
     orders,
+    importedFiles,
     activeTab,
     setActiveTab,
   } = useApp();
@@ -26,15 +28,15 @@ export const Navbar: React.FC<{ onNewComplaint?: () => void }> = ({ onNewComplai
   const [changePwOpen, setChangePwOpen] = useState(false);
 
   const activeLocksCount = useMemo(() => allOrders.filter((o) => o.lockedByUserId).length, [allOrders]);
-  const criticalOrdersCount = useMemo(
-    () =>
-      orders.filter(
-        (o) =>
-          o.priorityLevel === 'critical' &&
-          (o.status === 'pending' || o.status === 'callback_requested')
-      ).length,
-    [orders]
-  );
+  const criticalOrdersCount = useMemo(() => {
+    const openFileIds = buildOpenFileIdSet(importedFiles);
+    return orders.filter(
+      (o) =>
+        o.priorityLevel === 'critical' &&
+        (o.status === 'pending' || o.status === 'callback_requested') &&
+        isOrderCallable(o, openFileIds)
+    ).length;
+  }, [orders, importedFiles]);
 
   const getRoleLabel = (role: string) => {
     switch (role) {

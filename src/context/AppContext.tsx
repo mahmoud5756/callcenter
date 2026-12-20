@@ -59,6 +59,8 @@ import {
   normalizePhoneNumber,
 } from '../services/algorithms';
 import { alertDialog } from '../services/dialogs';
+import { hasPermission } from '../services/permissions';
+import { buildOpenFileIdSet, isOrderCallable } from '../services/queueRules';
 
 // How many days of order history to keep loaded in memory. Covers today's
 // active queue plus enough lookback for the priority/repeat-customer
@@ -138,6 +140,15 @@ const transformInboundFeedbackFromDb = (row: any): InboundFeedback => ({
 });
 
 const isCompensationEntitlement = (type?: CompensationType) => Boolean(type && type !== 'verbal_apology');
+
+export interface AssignmentResult {
+  success: boolean;
+  /** orders really saved in the database */
+  savedCount: number;
+  /** orders that could not be saved (data is reloaded from the database in that case) */
+  failedCount: number;
+  error?: string;
+}
 
 interface AppContextType {
   currentUser: User | null;
@@ -244,9 +255,9 @@ interface AppContextType {
   ) => Promise<string | null | false>; // false indicates the call log could not be saved
 
   // Assignment Actions
-  assignOrdersToUser: (orderIds: string[], targetUserId: string) => Promise<void>;
+  assignOrdersToUser: (orderIds: string[], targetUserId: string) => Promise<AssignmentResult>;
   updateAgentBranches: (userId: string, branchNames: string[]) => Promise<void>;
-  autoDistributeOrders: (orderIds?: string[]) => Promise<void>;
+  autoDistributeOrders: (orderIds?: string[]) => Promise<AssignmentResult>;
 
   // Problem & Void Management
   updateProblemStatus: (
@@ -1189,7 +1200,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const orders = useMemo(() => {
     if (!currentUser) return [];
     let list: Order[] = [];
-    if (currentUser.role === 'admin' || currentUser.role === 'manager') {
+    if (currentUser.role === 'admin' || currentUser.role === 'manager' || hasPermission(currentUser, 'see_all_orders')) {
       list = enrichedOrders.filter((o) => !o.isVoid && !o.feedbackBlocked);
     } else {
       list = enrichedOrders.filter((o) => !o.isVoid && !o.feedbackBlocked && o.assignedToUserId === currentUser.id);
@@ -1639,114 +1650,168 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       order.id
     );
 
-    // Find next available order for this agent
+    // Next order to call: same rules as the queue itself - open shift only, no wrong numbers /
+    // blocked customers, and not an order whose attempt just failed today.
+    const openFileIds = buildOpenFileIdSet(importedFiles);
+    const todayStr = localDateIso();
+    const failedTodayIds = new Set(
+      customerCalls
+        .filter((c) => (c.callResult === 'no_answer' || c.callResult === 'unavailable') && localDateIso(c.createdAt) === todayStr)
+        .map((c) => c.orderId)
+    );
     const nextOrder = orders.find(
       (o) =>
         o.id !== orderId &&
-        (o.status === 'pending' ||
-          o.status === 'callback_requested')
+        !failedTodayIds.has(o.id) &&
+        (o.status === 'pending' || o.status === 'callback_requested') &&
+        isOrderCallable(o, openFileIds)
     );
 
     return nextOrder ? nextOrder.id : null;
   };
 
   // Assignment logic
-  const assignOrdersToUser = async (orderIds: string[], targetUserId: string) => {
-    const targetUser = users.find((u) => u.id === targetUserId);
-    if (!targetUser) return;
+  const ASSIGN_CHUNK = 150; // keeps each request URL short enough (hundreds of UUIDs in one .in() break the request)
 
-    const nowIso = new Date().toISOString();
-
-    setAllOrders((prev) =>
-      prev.map((o) =>
-        orderIds.includes(o.id)
-          ? {
-              ...o,
-              assignedToUserId: targetUser.id,
-              assignedToUserName: targetUser.name,
-              assignedAt: nowIso,
-            }
-          : o
-      )
-    );
-
-    try {
-      await supabase
-        .from('orders')
-        .update({
-          assigned_to: targetUser.id,
-          assigned_at: nowIso,
-        })
-        .in('id', orderIds);
-    } catch (e) {
-      console.warn('Assignment DB update failed:', e);
+  /** Saves assigned_to for many orders in chunks and reports exactly how many rows were really updated. */
+  const persistAssignment = async (
+    agentId: string,
+    orderIds: string[],
+    nowIso: string
+  ): Promise<{ saved: number; failed: number; error?: string }> => {
+    let saved = 0;
+    let failed = 0;
+    let firstError: string | undefined;
+    for (let i = 0; i < orderIds.length; i += ASSIGN_CHUNK) {
+      const chunk = orderIds.slice(i, i + ASSIGN_CHUNK);
+      try {
+        const { data, error } = await supabase
+          .from('orders')
+          .update({ assigned_to: agentId, assigned_at: nowIso })
+          .in('id', chunk)
+          .select('id');
+        if (error) {
+          failed += chunk.length;
+          firstError = firstError || error.message;
+        } else {
+          // Row-level security can block an update without an error: count only the rows that came back.
+          const n = data?.length || 0;
+          saved += n;
+          failed += chunk.length - n;
+          if (n < chunk.length && !firstError) firstError = 'الصلاحيات في قاعدة البيانات منعت تعديل بعض الأوردرات.';
+        }
+      } catch (e: any) {
+        failed += chunk.length;
+        firstError = firstError || e?.message || 'تعذر الاتصال بقاعدة البيانات';
+      }
     }
+    return { saved, failed, error: firstError };
+  };
 
-    addAuditLog(
-      'توزيع عملاء',
-      'طلبات',
-      `تم تخصيص عدد (${orderIds.length}) عميل للموظف (${targetUser.name})`
+  /** After a failed save: re-read who each order is really assigned to (without reloading the whole app). */
+  const refreshAssignments = async (orderIds: string[]) => {
+    const rows: any[] = [];
+    for (let i = 0; i < orderIds.length; i += ASSIGN_CHUNK) {
+      const { data } = await supabase.from('orders').select('id, assigned_to, assigned_at').in('id', orderIds.slice(i, i + ASSIGN_CHUNK));
+      if (data) rows.push(...data);
+    }
+    if (rows.length === 0) return;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    setAllOrders((prev) =>
+      prev.map((o) => {
+        const r = byId.get(o.id);
+        if (!r) return o;
+        const u = r.assigned_to ? users.find((x) => x.id === r.assigned_to) : undefined;
+        return { ...o, assignedToUserId: r.assigned_to || undefined, assignedToUserName: u?.name, assignedAt: r.assigned_at || undefined };
+      })
     );
   };
 
-  const autoDistributeOrders = async (targetOrderIds?: string[]) => {
-    const activeAgents = users.filter((u) => u.role === 'customer_service' && u.isActive);
-    if (activeAgents.length === 0) return;
+  const assignOrdersToUser = async (orderIds: string[], targetUserId: string): Promise<AssignmentResult> => {
+    if (!hasPermission(currentUser, 'assignment')) {
+      return { success: false, savedCount: 0, failedCount: orderIds.length, error: 'ليس لديك صلاحية التوزيع.' };
+    }
+    const targetUser = users.find((u) => u.id === targetUserId);
+    if (!targetUser) return { success: false, savedCount: 0, failedCount: orderIds.length, error: 'الموظف غير موجود.' };
+    if (orderIds.length === 0) return { success: true, savedCount: 0, failedCount: 0 };
 
+    const nowIso = new Date().toISOString();
+    const result = await persistAssignment(targetUser.id, orderIds, nowIso);
+
+    // Never show an assignment that the database did not accept: reload the truth instead.
+    if (result.failed > 0) {
+      await refreshAssignments(orderIds);
+    } else {
+      setAllOrders((prev) =>
+        prev.map((o) =>
+          orderIds.includes(o.id)
+            ? { ...o, assignedToUserId: targetUser.id, assignedToUserName: targetUser.name, assignedAt: nowIso }
+            : o
+        )
+      );
+    }
+
+    if (result.saved > 0) {
+      addAuditLog('توزيع عملاء', 'طلبات', `تم تخصيص عدد (${result.saved}) عميل للموظف (${targetUser.name})`);
+    }
+    return { success: result.failed === 0, savedCount: result.saved, failedCount: result.failed, error: result.error };
+  };
+
+  const autoDistributeOrders = async (targetOrderIds?: string[]): Promise<AssignmentResult> => {
+    if (!hasPermission(currentUser, 'assignment')) {
+      return { success: false, savedCount: 0, failedCount: 0, error: 'ليس لديك صلاحية التوزيع.' };
+    }
+    const activeAgents = users.filter((u) => u.role === 'customer_service' && u.isActive);
+    if (activeAgents.length === 0) return { success: false, savedCount: 0, failedCount: 0, error: 'لا يوجد موظفو خدمة عملاء مفعّلون.' };
+
+    // Only live work is distributed: open shifts, still waiting for a call, valid phone, not blocked.
+    const openFileIds = buildOpenFileIdSet(importedFiles);
     const ordersToDistribute = enrichedOrders.filter(
       (o) =>
-        !o.isVoid &&
-        !o.phoneInvalid &&
-        !o.feedbackBlocked &&
+        isOrderCallable(o, openFileIds) &&
         (targetOrderIds ? targetOrderIds.includes(o.id) : !o.assignedToUserId)
     );
 
-    if (ordersToDistribute.length === 0) return;
+    if (ordersToDistribute.length === 0) return { success: true, savedCount: 0, failedCount: 0 };
 
     const assignmentMap = smartBalancedAssignment(ordersToDistribute, activeAgents, allOrders);
     const nowIso = new Date().toISOString();
 
-    setAllOrders((prev) =>
-      prev.map((o) => {
-        const assigned = assignmentMap.get(o.id);
-        if (assigned) {
-          return {
-            ...o,
-            assignedToUserId: assigned.userId,
-            assignedToUserName: assigned.userName,
-            assignedAt: nowIso,
-          };
-        }
-        return o;
-      })
-    );
-
-    // Persist per agent in DB
+    let saved = 0;
+    let failed = 0;
+    let firstError: string | undefined;
     for (const agent of activeAgents) {
       const assignedIds = ordersToDistribute
         .filter((o) => assignmentMap.get(o.id)?.userId === agent.id)
         .map((o) => o.id);
-
-      if (assignedIds.length > 0) {
-        try {
-          await supabase
-            .from('orders')
-            .update({
-              assigned_to: agent.id,
-              assigned_at: nowIso,
-            })
-            .in('id', assignedIds);
-        } catch (e) {
-          console.warn('Auto-distribution DB sync error:', e);
-        }
-      }
+      if (assignedIds.length === 0) continue;
+      const r = await persistAssignment(agent.id, assignedIds, nowIso);
+      saved += r.saved;
+      failed += r.failed;
+      firstError = firstError || r.error;
     }
 
-    addAuditLog(
-      'توزيع ذكي متوازن للأحمال',
-      'طلبات',
-      `تم توزيع (${ordersToDistribute.length}) عميل باستخدام خوارزمية التوزيع العادل على (${activeAgents.length}) موظف`
-    );
+    if (failed > 0) {
+      await refreshAssignments(ordersToDistribute.map((o) => o.id));
+    } else {
+      setAllOrders((prev) =>
+        prev.map((o) => {
+          const assigned = assignmentMap.get(o.id);
+          return assigned
+            ? { ...o, assignedToUserId: assigned.userId, assignedToUserName: assigned.userName, assignedAt: nowIso }
+            : o;
+        })
+      );
+    }
+
+    if (saved > 0) {
+      addAuditLog(
+        'توزيع ذكي متوازن للأحمال',
+        'طلبات',
+        `تم توزيع (${saved}) عميل باستخدام خوارزمية التوزيع العادل على (${activeAgents.length}) موظف`
+      );
+    }
+    return { success: failed === 0, savedCount: saved, failedCount: failed, error: firstError };
   };
 
   // Problems lifecycle
@@ -2082,8 +2147,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // may be brand-new, in this same batch, with no DB id yet) - so we can't send
     // a real UUID here. We link it in a second pass below, after insert, once we
     // have real ids back from Supabase.
-    const dbRows = validDrafts.map((draft) => {
+    const dbRows = validDrafts.map((draft, pdfIndex) => {
       return {
+        pdf_seq: pdfIndex, // keeps the order of the PDF
         order_number: draft.orderNumber,
         customer_name: draft.customerName || '',
         customer_phone: draft.customerPhone || '',
@@ -2115,6 +2181,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         .from('orders')
         .upsert(dbRows, { onConflict: 'branch_name,order_date,order_number', ignoreDuplicates: true })
         .select();
+      // db/pdf_order.sql not run yet: upload anyway, just without the PDF position.
+      if (insertErr && /pdf_seq/i.test(insertErr.message)) {
+        console.warn('pdf_seq column missing; run db/pdf_order.sql to keep PDF order');
+        for (const r of dbRows as any[]) delete r.pdf_seq;
+        ({ data: insertedOrders, error: insertErr } = await supabase
+          .from('orders')
+          .upsert(dbRows, { onConflict: 'branch_name,order_date,order_number', ignoreDuplicates: true })
+          .select());
+      }
       if (insertErr && /no unique or exclusion constraint/i.test(insertErr.message)) {
         ({ data: insertedOrders, error: insertErr } = await supabase.from('orders').insert(dbRows).select());
       }
@@ -2263,8 +2338,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const file = importedFiles.find((item) => item.id === fileId);
     if (!file) return { success: false, error: 'الملف غير موجود.' };
     if (!isManager) {
-      // Customer service may END a shift for files that belong to their own branch(es); reopening stays with managers.
-      if (status !== 'closed') return { success: false, error: 'إعادة فتح الشيفت متاحة للمدير والأدمن فقط.' };
+      // Customer service may end / reopen shifts only when the admin allowed it (Settings > permissions).
+      if (status === 'closed' && !hasPermission(currentUser, 'end_shift')) return { success: false, error: 'ليس لديك صلاحية إنهاء الشيفت.' };
+      if (status !== 'closed' && !hasPermission(currentUser, 'reopen_shift')) return { success: false, error: 'إعادة فتح الشيفت غير مسموحة لحسابك.' };
       const mine = new Set((currentUser.assignedBranches || []).map((b) => b.trim()));
       // Query the DB (not the 45-day in-memory window) so old files can be closed too.
       const { data: branchRows } = await supabase.from('orders').select('branch_name').eq('imported_file_id', fileId).limit(2000);
@@ -2274,12 +2350,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
     const now = new Date().toISOString();
-    const { error } = await supabase.from('imported_files').update({
+    const { data: updatedRows, error } = await supabase.from('imported_files').update({
       status,
       closed_at: status === 'closed' ? now : null,
       closed_by: status === 'closed' ? currentUser.id : null,
-    }).eq('id', fileId);
+    }).eq('id', fileId).select('id');
     if (error) return { success: false, error: error.message };
+    // A row-level-security block returns no error and no rows: the shift would look closed until the next reload.
+    if (!updatedRows || updatedRows.length === 0) return { success: false, error: 'قاعدة البيانات رفضت تعديل حالة الشيفت (راجع صلاحيات جدول imported_files).' };
     setImportedFiles((prev) => prev.map((item) => item.id === fileId
       ? { ...item, status, closedAt: status === 'closed' ? now : undefined, closedByUserId: status === 'closed' ? currentUser.id : undefined }
       : item));

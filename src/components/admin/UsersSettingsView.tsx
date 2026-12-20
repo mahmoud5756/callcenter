@@ -1,5 +1,6 @@
 import { PasswordManager } from './PasswordManager';
 import { CompensationCatalogManager } from './CompensationCatalogManager';
+import { PermissionsManager } from './PermissionsManager';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -346,6 +347,7 @@ export const UsersSettingsView: React.FC = () => {
             </form>
           </div>
 
+          <PermissionsManager />
           <CompensationCatalogManager />
 
           {/* Database Reset Danger Zone */}
