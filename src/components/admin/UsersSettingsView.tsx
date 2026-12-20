@@ -347,7 +347,6 @@ export const UsersSettingsView: React.FC = () => {
             </form>
           </div>
 
-          <PermissionsManager />
           <CompensationCatalogManager />
 
           {/* Database Reset Danger Zone */}
@@ -373,6 +372,8 @@ export const UsersSettingsView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <PermissionsManager />
       <PasswordManager />
     </div>
   );
