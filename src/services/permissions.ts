@@ -17,7 +17,8 @@ export type PermissionKey =
   | 'end_shift'
   | 'reopen_shift'
   | 'blocklist'
-  | 'see_all_orders';
+  | 'see_all_orders'
+  | 'add_problem_type';
 
 export interface PermissionDef {
   key: PermissionKey;
@@ -35,6 +36,7 @@ export const PERMISSION_DEFS: PermissionDef[] = [
   { key: 'end_shift', label: 'إنهاء شيفت فرعه', description: 'يقفل الشيفت المفتوح لفروعه المحصصة له.', defaultForCS: true },
   { key: 'reopen_shift', label: 'إعادة فتح شيفت مقفول', description: 'يعيد فتح أي شيفت اتقفل (بيرجع أوردراته للطابور).', defaultForCS: false },
   { key: 'blocklist', label: 'إدارة قائمة الحظر', description: 'يقدر يلغي حظر عميل من شاشة العملاء.', defaultForCS: true },
+  { key: 'add_problem_type', label: 'إضافة نوع مشكلة جديد', description: 'يظهر له زرار «+ مشكلة جديدة» وقت اختيار المشكلة ويضيف نوع جديد يظهر للكل.', defaultForCS: true },
   { key: 'see_all_orders', label: 'رؤية أوردرات كل الموظفين', description: 'يشوف في الطابور أوردرات الموظفين التانيين مش المخصصة له بس.', defaultForCS: false },
 ];
 

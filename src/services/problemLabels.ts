@@ -1,5 +1,9 @@
+import { catalogLabelFor } from './problemCatalog';
+
 export const formatProblemType = (type: string): string => {
   if (!type) return 'غير محدد';
+  const edited = catalogLabelFor(type);
+  if (edited) return edited;
   const map: Record<string, string> = {
     // Restaurant problems
     food_quality: 'جودة الأكل',

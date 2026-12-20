@@ -1,6 +1,7 @@
 import { PasswordManager } from './PasswordManager';
 import { CompensationCatalogManager } from './CompensationCatalogManager';
 import { PermissionsManager } from './PermissionsManager';
+import { ProblemTypesManager } from './ProblemTypesManager';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -374,6 +375,7 @@ export const UsersSettingsView: React.FC = () => {
       </div>
 
       <PermissionsManager />
+      <ProblemTypesManager />
       <PasswordManager />
     </div>
   );
